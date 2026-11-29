@@ -23,6 +23,7 @@ export interface CollectedCompetitorPrice {
   discountPercent: number | null;
   isPromotional: boolean;
   rating: number | null;
+  shopRating?: number | null;
   reviewCount: number;
   soldCount: number | null;
   skuCount: number;

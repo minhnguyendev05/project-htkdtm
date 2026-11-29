@@ -142,6 +142,7 @@ class CompetitorPrice(CreatedAtMixin, Base):
     effective_price: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)
     sold_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     rating: Mapped[Decimal | None] = mapped_column(Numeric(3, 2), nullable=True)
+    shop_rating: Mapped[Decimal | None] = mapped_column(Numeric(3, 2), nullable=True)
     confidence: Mapped[Decimal] = mapped_column(
         Numeric(5, 2), nullable=False, default=Decimal("1.00"), server_default=text("1.00")
     )

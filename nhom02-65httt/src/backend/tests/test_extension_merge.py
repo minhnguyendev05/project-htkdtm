@@ -158,6 +158,7 @@ def test_crawler_ingest_cdp_accepts_extension_batch_payload(
                         "originalPriceVnd": 450000,
                         "sold": 1250,
                         "ratingStar": 4.9,
+                        "shopRating": 4.85,
                         "shopName": "Phụ Kiện Chính Hãng",
                         "brand": "Logitech",
                         "url": "https://shopee.vn/product/111222/2299911101",
@@ -200,7 +201,13 @@ def test_crawler_ingest_cdp_accepts_extension_batch_payload(
     rows_by_id = {r["externalItemId"]: r for r in listing_resp.json()["data"]}
     assert float(rows_by_id["2299911101"]["listedPrice"]) == 450000.0
     assert float(rows_by_id["2299911101"]["effectivePrice"]) == 335000.0
+    assert float(rows_by_id["2299911101"]["shopRating"]) == 4.85
     assert float(rows_by_id["17309988776655"]["listedPrice"]) == 329000.0
+
+    comp_resp = client.get("/api/v1/competitors", headers=headers)
+    assert comp_resp.status_code == 200
+    by_comp = {c["name"]: c for c in comp_resp.json()["data"]}
+    assert float(by_comp["Phụ Kiện Chính Hãng"]["shopRating"]) == 4.85
 
     search_resp = client.get("/api/v1/competitor-prices?q=17309988776655", headers=headers)
     assert search_resp.status_code == 200

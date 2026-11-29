@@ -288,7 +288,10 @@
         if (typeof item.ratingStar === "number") statsParts.push(`★ ${item.ratingStar}`);
         const statsHtml = statsParts.join(" • ");
 
-        const shopHtml = item.shopName ? `🏪 ${escapeHtml(item.shopName)}` : `ID: ${escapeHtml(item.itemId)}`;
+        const shopStar = typeof item.shopRating === "number" ? ` • ★ ${item.shopRating}` : "";
+        const shopHtml = item.shopName
+          ? `🏪 ${escapeHtml(item.shopName)}${escapeHtml(shopStar)}`
+          : `ID: ${escapeHtml(item.itemId)}${escapeHtml(shopStar)}`;
         const openLinkHtml = item.url
           ? `<a class="ext-link" href="${escapeHtml(item.url)}" target="_blank" rel="noopener">Mở SP ↗</a>`
           : "";

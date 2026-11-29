@@ -1,4 +1,4 @@
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, Star } from 'lucide-react';
 import {
   Card,
   DemoBadge,
@@ -22,9 +22,38 @@ export function CompetitorsPage() {
       header: 'Đối thủ / Nguồn',
       sortable: true,
       sortValue: (c) => c.name,
-      render: (c) => <span className="font-medium text-ink">{c.name}</span>,
+      render: (c) => (
+        <div className="flex items-center gap-1.5">
+          <span className="font-medium text-ink">{c.name}</span>
+          {c.shopRating != null ? (
+            <span
+              className="inline-flex items-center gap-0.5 text-xs font-medium text-warning"
+              title="Đánh giá Shop"
+            >
+              <Star className="size-3 fill-current" aria-hidden="true" />
+              {c.shopRating}
+            </span>
+          ) : null}
+        </div>
+      ),
     },
     { key: 'marketplace', header: 'Sàn', render: (c) => <StatusPill tone="neutral">{c.marketplaceCode}</StatusPill> },
+    {
+      key: 'shopRating',
+      header: 'Đánh giá shop',
+      align: 'right',
+      sortable: true,
+      sortValue: (c) => c.shopRating ?? 0,
+      render: (c) =>
+        c.shopRating != null ? (
+          <span className="tnum inline-flex items-center gap-0.5 text-xs font-medium text-warning">
+            <Star className="size-3 fill-current" aria-hidden="true" />
+            {c.shopRating}
+          </span>
+        ) : (
+          <span className="text-xs text-muted">—</span>
+        ),
+    },
     {
       key: 'listingCount',
       header: 'Số sản phẩm',

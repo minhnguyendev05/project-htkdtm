@@ -272,6 +272,7 @@
     const sold = parseSoldCount(raw.sold);
     const ratingZeroConfirmed = raw.ratingStar === null || Boolean(raw.ratingZeroConfirmed);
     const ratingStar = ratingZeroConfirmed ? undefined : parseRating(raw.ratingStar);
+    const shopRating = parseRating(raw.shopRating);
     const shopName = truncate(raw.shopName, 150);
     const brand = truncate(raw.brand, 100);
     const variantName = truncate(raw.variantName, 120);
@@ -298,6 +299,7 @@
     if (variantName) clean.variantName = variantName;
     if (sold !== undefined) clean.sold = sold;
     if (ratingStar !== undefined) clean.ratingStar = ratingStar;
+    if (shopRating !== undefined) clean.shopRating = shopRating;
     if (shopName) clean.shopName = shopName;
     if (brand) clean.brand = brand;
     if (url) clean.url = url;
@@ -318,6 +320,9 @@
     if (typeof item.sold === "number" && item.sold >= 0) out.sold = item.sold;
     if (typeof item.ratingStar === "number" && item.ratingStar >= 0 && item.ratingStar <= 5) {
       out.ratingStar = item.ratingStar;
+    }
+    if (typeof item.shopRating === "number" && item.shopRating >= 0 && item.shopRating <= 5) {
+      out.shopRating = item.shopRating;
     }
     if (item.shopName) out.shopName = truncate(item.shopName, 150);
     if (item.brand) out.brand = truncate(item.brand, 100);

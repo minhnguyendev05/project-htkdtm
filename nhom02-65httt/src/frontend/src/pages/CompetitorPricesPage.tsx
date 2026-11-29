@@ -36,6 +36,7 @@ function toDetailItem(p: CompetitorPrice): CompetitorDetailItem {
     effectivePrice: p.effectivePrice,
     soldCount: p.soldCount ?? null,
     rating: p.rating ?? null,
+    shopRating: p.shopRating ?? null,
     confidence: p.confidence,
     skuCode: p.skuCode,
     matchStatus: p.matchStatus ?? null,
@@ -115,7 +116,20 @@ export function CompetitorPricesPage() {
         </div>
       ),
     },
-    { key: 'competitor', header: 'Đối thủ', render: (p) => <span className="text-muted">{p.competitorName}</span> },
+    {
+      key: 'competitor',
+      header: 'Đối thủ',
+      render: (p) => (
+        <div className="text-xs">
+          <span className="text-muted">{p.competitorName}</span>
+          {p.shopRating != null ? (
+            <span className="ml-1.5 font-medium text-warning" title="Đánh giá Shop">
+              ★{p.shopRating}
+            </span>
+          ) : null}
+        </div>
+      ),
+    },
     {
       key: 'market',
       header: 'Sàn',

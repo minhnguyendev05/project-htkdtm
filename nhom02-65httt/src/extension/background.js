@@ -168,6 +168,7 @@ function mergeCapturedRecord(existing, clean, matched) {
         ? clean.ratingStar
         : existing.ratingStar,
     ratingZeroConfirmed: ratingZero || undefined,
+    shopRating: clean.shopRating !== undefined ? clean.shopRating : existing.shopRating,
     shopName: isBetterShopName(clean.shopName, existing.shopName)
       ? clean.shopName
       : existing.shopName,
@@ -182,6 +183,7 @@ function mergeCapturedRecord(existing, clean, matched) {
     merged.originalPriceVnd !== existing.originalPriceVnd ||
     merged.sold !== existing.sold ||
     merged.ratingStar !== existing.ratingStar ||
+    merged.shopRating !== existing.shopRating ||
     merged.shopName !== existing.shopName ||
     merged.brand !== existing.brand;
 
@@ -212,6 +214,9 @@ async function ingestCapturedItems(incomingItems) {
       const parent = capturedMap[`${clean.platform}:${baseItemId}`];
       if (parent) {
         if (clean.sold === undefined && parent.sold !== undefined) clean.sold = parent.sold;
+        if (clean.shopRating === undefined && parent.shopRating !== undefined) {
+          clean.shopRating = parent.shopRating;
+        }
         if (clean.ratingZeroConfirmed === undefined && parent.ratingZeroConfirmed) {
           clean.ratingZeroConfirmed = true;
           clean.ratingStar = undefined;

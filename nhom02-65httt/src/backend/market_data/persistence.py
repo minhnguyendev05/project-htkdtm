@@ -329,6 +329,9 @@ def persist_competitor_prices(
             listing.sold_count = _optional_int(row.get("sold"))
             rating = row.get("rating")
             listing.rating = Decimal(str(rating)) if not pd.isna(rating) else None
+            shop_rating = row.get("shop_rating")
+            if shop_rating is not None and not pd.isna(shop_rating):
+                listing.shop_rating = Decimal(str(shop_rating))
             confidence = float(row.get("confidence", 0.5))
             listing.confidence = Decimal(str(min(max(confidence, 0), 1)))
             listing.match_status = match_status

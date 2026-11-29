@@ -57,6 +57,7 @@
       item.originalPriceVnd ?? "",
       item.sold ?? "",
       item.ratingZeroConfirmed ? "0" : item.ratingStar ?? "",
+      item.shopRating ?? "",
       item.shopName ?? "",
       item.brand ?? "",
       item.captureSource ?? "",
@@ -82,6 +83,7 @@
           sold: clean.sold ?? prev.sold,
           ratingStar: ratingZero ? undefined : clean.ratingStar ?? prev.ratingStar,
           ratingZeroConfirmed: ratingZero || undefined,
+          shopRating: clean.shopRating ?? prev.shopRating,
           shopName: clean.shopName || prev.shopName,
           brand: clean.brand || prev.brand,
           originalPriceVnd: clean.originalPriceVnd ?? prev.originalPriceVnd,
@@ -304,6 +306,14 @@
     return undefined;
   }
 
+  function extractShopRatingFromElement(el) {
+    if (!el) return undefined;
+    const rawText = (el.innerText || el.textContent || "").replace(/\s+/g, " ");
+    const match = rawText.match(/([1-5](?:[.,]\d+)?)\s*(?:shop rating|đánh giá shop)/i);
+    if (match) return H.parseRating(match[1]);
+    return undefined;
+  }
+
   function extractShopeeCards() {
     const items = [];
     const anchors = document.querySelectorAll('a[href*="-i."], a[href*="/product/"]');
@@ -342,6 +352,7 @@
         ...priceInfo,
         sold: extractSoldFromText(card.innerText || ""),
         ratingStar: extractRatingFromElement(card),
+        shopRating: extractShopRatingFromElement(card),
         url: absUrl,
         captureSource: "dom",
       });
@@ -510,6 +521,7 @@
         ...priceInfo,
         sold: extractSoldFromText(card.innerText || ""),
         ratingStar: extractRatingFromElement(card),
+        shopRating: extractShopRatingFromElement(card),
         url: absUrl,
         captureSource: "dom",
       });

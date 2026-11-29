@@ -164,6 +164,7 @@ function mapCompetitorPrice(raw: Record<string, unknown>): CompetitorPrice {
     rawTitle,
     soldCount: nullableNum(raw.soldCount),
     rating: nullableNum(raw.rating),
+    shopRating: nullableNum(raw.shopRating),
     matchStatus: raw.matchStatus ? String(raw.matchStatus) : undefined,
     fakeSaleWarning: Boolean(raw.fakeSaleWarning),
     verdict: (raw.verdict as string | null) ?? null,
@@ -390,8 +391,16 @@ export async function listChannelFees(): Promise<ChannelFee[]> {
 /* --- Competitors & Crawled Data ------------------------------------------ */
 
 export async function listCompetitors(): Promise<Competitor[]> {
-  const res = await apiRequest<Competitor[]>('/competitors');
-  return res.data;
+  const res = await apiRequest<Record<string, unknown>[]>('/competitors');
+  return res.data.map((c) => ({
+    id: String(c.id),
+    name: String(c.name),
+    marketplaceCode: String(c.marketplaceCode ?? ''),
+    storeUrl: String(c.storeUrl ?? '#'),
+    status: (c.status as Competitor['status']) ?? 'PAUSED',
+    listingCount: nullableNum(c.listingCount) ?? undefined,
+    shopRating: nullableNum(c.shopRating),
+  }));
 }
 
 export async function listCompetitorPrices(params: {
@@ -824,6 +833,7 @@ export async function listCollectedCompetitorPrices(params: {
       discountPercent: discountPct,
       isPromotional: discountPct !== null && discountPct > 0,
       rating: nullableNum(row.rating),
+      shopRating: nullableNum(row.shopRating),
       reviewCount: 0,
       soldCount: nullableNum(row.soldCount),
       skuCount: row.skuCode ? 1 : 0,

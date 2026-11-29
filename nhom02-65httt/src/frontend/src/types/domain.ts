@@ -103,6 +103,7 @@ export interface Competitor {
   storeUrl: string;
   status: 'TRACKING' | 'PAUSED';
   listingCount?: number;
+  shopRating?: number | null;
 }
 
 export type SourceType = 'MANUAL' | 'CSV' | 'API' | 'PUBLIC_PAGE' | 'DEMO';
@@ -124,6 +125,7 @@ export interface CompetitorPrice {
   rawTitle?: string | null;
   soldCount?: number | null;
   rating?: number | null;
+  shopRating?: number | null;
   matchStatus?: string;
   fakeSaleWarning?: boolean;
   verdict?: string | null;

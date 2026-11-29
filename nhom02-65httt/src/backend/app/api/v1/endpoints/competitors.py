@@ -58,6 +58,7 @@ def list_competitors(
             CompetitorPrice.marketplace_code,
             CompetitorPrice.source_url,
             CompetitorPrice.match_status,
+            CompetitorPrice.shop_rating,
         ).order_by(
             CompetitorPrice.competitor_name.asc(),
             CompetitorPrice.marketplace_code.asc(),
@@ -65,7 +66,7 @@ def list_competitors(
     ).all()
 
     grouped: dict[tuple[str, str], dict[str, object]] = {}
-    for comp_name, marketplace_code, source_url, m_status in rows:
+    for comp_name, marketplace_code, source_url, m_status, s_rating in rows:
         key = (comp_name, marketplace_code)
         entry = grouped.get(key)
         if entry is None:
@@ -76,9 +77,14 @@ def list_competitors(
                 "store_url": source_url or fallback_url,
                 "active": False,
                 "count": 0,
+                "shop_ratings": [],
             }
             grouped[key] = entry
         entry["count"] = int(entry["count"]) + 1
+        if s_rating is not None:
+            cast_list = entry["shop_ratings"]
+            assert isinstance(cast_list, list)
+            cast_list.append(Decimal(str(s_rating)))
         if m_status != "REJECTED":
             entry["active"] = True
         if source_url and entry["store_url"] == _MARKETPLACE_HOME_URLS.get(
@@ -86,17 +92,25 @@ def list_competitors(
         ):
             entry["store_url"] = source_url
 
-    data = [
-        CompetitorSummaryRead(
-            id=f"comp-{idx}",
-            name=str(item["name"]),
-            marketplace_code=str(item["marketplace_code"]),
-            store_url=str(item["store_url"]),
-            status="TRACKING" if item["active"] else "PAUSED",
-            listing_count=int(item["count"]),
+    data = []
+    for idx, item in enumerate(grouped.values(), start=1):
+        ratings = item["shop_ratings"]
+        avg_shop_rating = (
+            (sum(ratings) / Decimal(len(ratings))).quantize(Decimal("0.01"))
+            if isinstance(ratings, list) and ratings
+            else None
         )
-        for idx, item in enumerate(grouped.values(), start=1)
-    ]
+        data.append(
+            CompetitorSummaryRead(
+                id=f"comp-{idx}",
+                name=str(item["name"]),
+                marketplace_code=str(item["marketplace_code"]),
+                store_url=str(item["store_url"]),
+                status="TRACKING" if item["active"] else "PAUSED",
+                listing_count=int(item["count"]),
+                shop_rating=avg_shop_rating,
+            )
+        )
     return Envelope(data=data)
 
 
@@ -285,6 +299,11 @@ def ingest_cdp_records(
                     "rating": (
                         float(item.rating_star)
                         if item.rating_star is not None
+                        else None
+                    ),
+                    "shop_rating": (
+                        float(item.shop_rating)
+                        if item.shop_rating is not None
                         else None
                     ),
                     "observed_at": (

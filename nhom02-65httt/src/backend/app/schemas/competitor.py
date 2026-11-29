@@ -141,6 +141,9 @@ class CdpCaptureItem(ApiModel):
     rating_star: Decimal | None = Field(
         default=None, ge=0, le=5, max_digits=3, decimal_places=2
     )
+    shop_rating: Decimal | None = Field(
+        default=None, ge=0, le=5, max_digits=3, decimal_places=2
+    )
     shop_name: str | None = Field(default=None, max_length=150)
     brand: str | None = Field(default=None, max_length=100)
     url: str | None = Field(default=None, max_length=500)
@@ -264,6 +267,7 @@ class CompetitorSummaryRead(ApiModel):
     store_url: str
     status: Literal["TRACKING", "PAUSED"]
     listing_count: int
+    shop_rating: Decimal | None = None
 
 
 class CompetitorPriceRead(ApiModel):
@@ -285,6 +289,7 @@ class CompetitorPriceRead(ApiModel):
     effective_price: Decimal | None
     sold_count: int | None
     rating: Decimal | None
+    shop_rating: Decimal | None = None
     confidence: Decimal
     match_status: str
     verdict: str | None

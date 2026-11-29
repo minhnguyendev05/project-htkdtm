@@ -33,6 +33,7 @@ export interface CompetitorDetailItem {
   effectivePrice: number | null;
   soldCount: number | null;
   rating: number | null;
+  shopRating?: number | null;
   confidence: number;
   skuCode: string | null;
   matchStatus: string | null;
@@ -185,9 +186,20 @@ export function CompetitorDetailModal({
           </div>
           <div className="rounded-[var(--radius-control)] border border-border bg-surface-subtle p-3">
             <p className="text-[11px] text-muted">Shop / Tin cậy</p>
-            <p className="mt-1 truncate text-xs font-medium text-ink" title={item.competitorName}>
-              {item.competitorName}
-            </p>
+            <div className="mt-1 flex items-center gap-1.5">
+              <p className="truncate text-xs font-medium text-ink" title={item.competitorName}>
+                {item.competitorName}
+              </p>
+              {item.shopRating != null ? (
+                <span
+                  className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium text-warning"
+                  title="Đánh giá uy tín Shop"
+                >
+                  <Star className="size-3 fill-current" aria-hidden="true" />
+                  {item.shopRating}
+                </span>
+              ) : null}
+            </div>
             <p className="tnum text-[11px] text-muted">
               {percent(item.confidence, 0)} · {dateTime(item.observedAt)}
             </p>

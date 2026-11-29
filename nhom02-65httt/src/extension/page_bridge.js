@@ -114,6 +114,7 @@
               : (basic.item_rating && basic.item_rating.rating_star) || basic.rating_star
           );
 
+    const shopRating = parseStar(opts.shopRating !== undefined ? opts.shopRating : basic.shop_rating);
     const shopName =
       opts.shopName ||
       basic.shop_name ||
@@ -138,6 +139,7 @@
     if (sold !== undefined) out.sold = sold;
     if (ratingStar === null) out.ratingStar = null;
     else if (ratingStar !== undefined) out.ratingStar = ratingStar;
+    if (shopRating !== undefined) out.shopRating = shopRating;
     if (shopName) out.shopName = String(shopName).trim();
     const brand = normalizeBrand(basic.brand);
     if (brand) out.brand = brand;
@@ -172,8 +174,12 @@
         ? productReview.rating_star
         : item.item_rating && item.item_rating.rating_star;
 
+    const shopRating =
+      shopInfo.rating_star !== undefined ? shopInfo.rating_star : item.shop_rating;
+
     const base = extractShopeeBasicItem(item, {
       shopName,
+      shopRating,
       sold: soldOverride,
       ratingStar,
       ratingCount,
