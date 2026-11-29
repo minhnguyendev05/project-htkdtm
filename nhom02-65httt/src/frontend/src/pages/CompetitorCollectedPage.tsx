@@ -116,7 +116,18 @@ export function CompetitorCollectedPage() {
       header: 'SKU ERP',
       render: (r) =>
         r.skuCode ? (
-          <span className="font-mono text-xs font-medium text-primary">{r.skuCode}</span>
+          <div>
+            <span
+              className={`font-mono text-xs font-medium ${
+                r.matchStatus === 'NEEDS_REVIEW' ? 'text-warning' : 'text-primary'
+              }`}
+            >
+              {r.skuCode}
+            </span>
+            {r.matchStatus === 'NEEDS_REVIEW' ? (
+              <p className="text-[10px] text-muted">(Chờ duyệt)</p>
+            ) : null}
+          </div>
         ) : (
           <span className="text-xs text-muted">
             {r.matchStatus === 'NEEDS_REVIEW' ? 'Chờ duyệt' : 'Chưa khớp'}

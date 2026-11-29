@@ -94,18 +94,26 @@ def _candidate_matches(
     brand: str | None,
     marketplace: str,
     external_product_id: str,
+    price_vnd: float | None = None,
 ) -> dict:
     product_name_parts = [product.name, product.variant_name]
     if product.model_code and not extract_model(product.name):
         product_name_parts.append(product.model_code)
     product_name = " ".join(part for part in product_name_parts if part)
     return match_sku(
-        {"sku": product.sku_code, "name": product_name, "brand": product.brand},
+        {
+            "sku": product.sku_code,
+            "name": product_name,
+            "brand": product.brand,
+            "model_code": product.model_code,
+            "current_price": float(product.current_price) if product.current_price else None,
+        },
         {
             "product_id": external_product_id,
             "title": title,
             "brand": brand,
             "marketplace": marketplace,
+            "price_vnd": price_vnd,
         },
     )
 
@@ -118,6 +126,7 @@ def _match_product(
     marketplace: str,
     external_product_id: str,
     sku_code: str | None,
+    price_vnd: float | None = None,
 ) -> tuple[Product | None, str, str]:
     if sku_code:
         products = [product for product in products if product.sku_code == sku_code]
@@ -133,6 +142,7 @@ def _match_product(
                 brand,
                 marketplace,
                 external_product_id,
+                price_vnd=price_vnd,
             ),
         )
         for product in products
@@ -264,6 +274,7 @@ def persist_competitor_prices(
             marketplace=marketplace or "",
             external_product_id=external_id or "",
             sku_code=sku_code,
+            price_vnd=float(row["price_vnd"]),
         )
         source_url = _bounded_text(row.get("url"), "source_url", 500)
         competitor_name = _bounded_text(
