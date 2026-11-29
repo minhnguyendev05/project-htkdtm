@@ -9,7 +9,7 @@ Thư mục mã nguồn, tài liệu và báo cáo của nhóm `nhom02-65httt`.
 
 - `danhsachnhom.md`: thông tin thành viên và phân công.
 - `docs/`: đề cương, tài liệu và báo cáo đồ án.
-- `src/`: mã nguồn dự án (`backend/`, `frontend/`, `database/`).
+- `src/`: mã nguồn dự án (`backend/`, `frontend/`, `database/`, `extension/`).
 
 ## Công nghệ dự kiến
 
@@ -69,6 +69,7 @@ Khi khởi chạy, hệ thống sẽ tự động:
 4. Mở Superset (`8088`) xem 3 dashboard: `1. Profitability & Margin Overview`, `2. Competitor & Price History`, `3. Pricing Strategy Performance`.
 5. Nếu muốn quét thêm giá đối thủ live từ sàn ngoài:
    `docker compose exec backend python -m market_data.load_postgres --crawl-active-products --limit 100 --min-products 60`
+6. Hoặc thu thập trực tiếp bằng **Chrome Extension (Price Clipper)** trên trình duyệt thật (`src/extension/`): bật Developer mode tại `chrome://extensions` → **Load unpacked** thư mục `nhom02-65httt/src/extension`, đăng nhập để gợi ý 65 SKU và lướt Shopee / TikTok Shop / Lazada bình thường (Extension tự đẩy về `/api/v1/crawler/ingest-cdp`, hoặc xuất JSON rồi chạy `python -m app.scripts.merge_extension_capture <file.json>`).
 
 - Quy trình nhánh, PR và phân vùng thư mục: xem [CONTRIBUTING.md](CONTRIBUTING.md).
 - Hướng dẫn chạy local, test và quy ước API: xem [src/backend/README.md](src/backend/README.md).

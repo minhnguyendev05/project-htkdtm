@@ -1,0 +1,187 @@
+"""Tests for Chrome Extension capture merging and `/crawler/ingest-cdp` API compatibility."""
+
+from __future__ import annotations
+
+import gzip
+import json
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+from app.core.rbac import Role
+from app.models.erp import Category, Product
+from app.scripts.merge_extension_capture import merge_capture_file
+from fastapi.testclient import TestClient
+
+
+def test_merge_extension_capture_deduplicates_and_unions_history(tmp_path: Path) -> None:
+    snapshot_path = tmp_path / "snapshot.json.gz"
+    initial_bundle = {
+        "crawled_at_utc": "2026-11-28T00:00:00+00:00",
+        "total_listings": 1,
+        "total_history_points": 1,
+        "matched_sku_count": 1,
+        "by_marketplace": {"SHOPEE": 1},
+        "items": [
+            {
+                "marketplace_code": "SHOPEE",
+                "external_item_id": "22999111",
+                "raw_title": "Chuột không dây Logitech M331 Silent Plus chính hãng",
+                "brand": "Logitech",
+                "competitor_name": "Logitech Flagship",
+                "source_type": "PUBLIC_PAGE",
+                "source_name": "user_chrome_extension",
+                "source_url": "https://shopee.vn/product/111222/22999111",
+                "listed_price": 450000,
+                "effective_price": 349000,
+                "sold_count": 1200,
+                "rating": 4.9,
+                "observed_at": "2026-11-28T10:00:00+00:00",
+                "sku_code": "LOGI-M331",
+                "match_status": "AUTO_MATCHED",
+                "confidence": 0.92,
+                "history": [{"date": "2026-11-28", "price": 349000}],
+            }
+        ],
+    }
+    with gzip.open(snapshot_path, "wb", compresslevel=9) as fh:
+        fh.write(json.dumps(initial_bundle).encode("utf-8"))
+
+    capture_path = tmp_path / "extension_export.json"
+    capture_path.write_text(
+        json.dumps(
+            {
+                "exportedAtUtc": "2026-11-29T12:00:00+00:00",
+                "source": "erp_chrome_extension",
+                "items": [
+                    {
+                        "platform": "shopee",
+                        "itemId": "22999111",
+                        "shopId": "111222",
+                        "name": "Chuột không dây Logitech M331 Silent Plus chính hãng",
+                        "priceVnd": 339000,
+                        "originalPriceVnd": 450000,
+                        "brand": "Logitech",
+                        "url": "https://shopee.vn/product/111222/22999111",
+                        "capturedAtUtc": "2026-11-29T11:30:00+00:00",
+                    },
+                    {
+                        "platform": "tiktok_shop",
+                        "itemId": "17309988776655",
+                        "name": "Củ sạc nhanh Anker 312 20W PD USB-C chính hãng",
+                        "priceVnd": 225000,
+                        "originalPriceVnd": 299000,
+                        "sold": 840,
+                        "shopName": "Anker Official TikTok",
+                        "url": "https://shop.tiktok.com/view/product/17309988776655",
+                        "capturedAtUtc": "2026-11-29T11:35:00+00:00",
+                    },
+                    {
+                        "platform": "lazada",
+                        "itemId": "2174655511",
+                        "name": "Chuột không dây Logitech M185 Wireless USB xám đen",
+                        "priceVnd": 235000,
+                        "sold": 450,
+                        "url": "https://www.lazada.vn/products/logitech-m185-i2174655511.html",
+                        "capturedAtUtc": "2026-11-29T11:40:00+00:00",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    bundle, normalized, stats = merge_capture_file(capture_path, snapshot_path=snapshot_path)
+
+    assert len(normalized) == 3
+    assert stats["added"] == 2
+    assert stats["updated"] == 1
+    assert bundle["total_listings"] == 3
+    assert bundle["by_marketplace"] == {"SHOPEE": 1, "TIKTOK_SHOP": 1, "LAZADA": 1}
+
+    by_id = {row["external_item_id"]: row for row in bundle["items"]}
+    # Shopee item preserved old history point + added new date + preserved sold_count
+    assert len(by_id["22999111"]["history"]) == 2
+    assert by_id["22999111"]["sold_count"] == 1200
+    assert by_id["22999111"]["sku_code"] == "LOGI-M331"
+    assert by_id["22999111"]["source_type"] == "PUBLIC_PAGE"
+    assert by_id["17309988776655"]["sku_code"] == "ANKER-312-20W"
+
+
+def test_crawler_ingest_cdp_accepts_extension_batch_payload(
+    client: TestClient,
+    make_user,
+    auth_headers,
+    db_session,
+) -> None:
+    admin = make_user("admin@erp.demo", role=Role.ADMIN)
+    headers = auth_headers(admin)
+    category = Category(code="MOUSE", name="Chuột máy tính")
+    db_session.add(category)
+    db_session.flush()
+    db_session.add(
+        Product(
+            sku_code="LOGI-M331",
+            name="Chuột không dây Logitech M331 Silent Plus",
+            brand="Logitech",
+            model_code="M331",
+            category_id=category.id,
+            current_price=Decimal("349000.00"),
+            status="ACTIVE",
+        )
+    )
+    db_session.commit()
+
+    extension_payload = {
+        "structuredRecords": [
+            {
+                "platform": "shopee",
+                "recordType": "extension_capture",
+                "items": [
+                    {
+                        "itemId": "2299911101",
+                        "shopId": "111222",
+                        "name": "Chuột không dây Logitech M331 Silent Plus",
+                        "priceVnd": 335000,
+                        "originalPriceVnd": 450000,
+                        "sold": 1250,
+                        "ratingStar": 4.9,
+                        "shopName": "Phụ Kiện Chính Hãng",
+                        "brand": "Logitech",
+                        "url": "https://shopee.vn/product/111222/2299911101",
+                        "capturedAtUtc": f"{date.today().isoformat()}T09:00:00Z",
+                    }
+                ],
+            },
+            {
+                "platform": "tiktok_shop",
+                "recordType": "extension_capture",
+                "items": [
+                    {
+                        "itemId": "17309988776655",
+                        "name": "Chuột không dây Logitech M331 Silent chính hãng",
+                        "priceVnd": 329000,
+                        "sold": 410,
+                        "url": "https://shop.tiktok.com/view/product/17309988776655",
+                        "capturedAtUtc": f"{date.today().isoformat()}T09:05:00Z",
+                    }
+                ],
+            },
+        ]
+    }
+
+    resp = client.post(
+        "/api/v1/crawler/ingest-cdp",
+        headers=headers,
+        json=extension_payload,
+    )
+    assert resp.status_code == 201, resp.text
+    data = resp.json()["data"]
+    assert data["recordsReceived"] == 2
+    assert data["rowsSkipped"] == 0
+    assert data["rowsCreated"] == 2
+    assert data["historyRowsCreated"] == 2
+
+    listing_resp = client.get("/api/v1/competitor-prices", headers=headers)
+    assert listing_resp.status_code == 200
+    assert listing_resp.json()["meta"]["total"] == 2

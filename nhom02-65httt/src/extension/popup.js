@@ -1,0 +1,392 @@
+/* Popup UI controller for ERP Smart Pricing Price Clipper. */
+(function () {
+  "use strict";
+
+  const H = globalThis.ErpClipperHelpers;
+  let currentState = null;
+  let platformFilter = "";
+
+  const els = {
+    authStatusText: document.getElementById("authStatusText"),
+    autoSyncToggle: document.getElementById("autoSyncToggle"),
+    logoutBtn: document.getElementById("logoutBtn"),
+    loginPanel: document.getElementById("loginPanel"),
+    apiBaseUrlInput: document.getElementById("apiBaseUrlInput"),
+    emailInput: document.getElementById("emailInput"),
+    passwordInput: document.getElementById("passwordInput"),
+    loginBtn: document.getElementById("loginBtn"),
+    loginError: document.getElementById("loginError"),
+    statCaptured: document.getElementById("statCaptured"),
+    statSynced: document.getElementById("statSynced"),
+    statPending: document.getElementById("statPending"),
+    syncBanner: document.getElementById("syncBanner"),
+    skuTabCount: document.getElementById("skuTabCount"),
+    capturedTabCount: document.getElementById("capturedTabCount"),
+    categoryFilter: document.getElementById("categoryFilter"),
+    reloadSkusBtn: document.getElementById("reloadSkusBtn"),
+    skuSearchInput: document.getElementById("skuSearchInput"),
+    nextPlatformSelect: document.getElementById("nextPlatformSelect"),
+    openNextSkuBtn: document.getElementById("openNextSkuBtn"),
+    skuList: document.getElementById("skuList"),
+    scanNowBtn: document.getElementById("scanNowBtn"),
+    syncNowBtn: document.getElementById("syncNowBtn"),
+    exportJsonBtn: document.getElementById("exportJsonBtn"),
+    clearBtn: document.getElementById("clearBtn"),
+    capturedList: document.getElementById("capturedList"),
+  };
+
+  function sendBg(payload) {
+    return new Promise((resolve, reject) => {
+      chrome.runtime.sendMessage(payload, (resp) => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+          return;
+        }
+        if (!resp || !resp.ok) {
+          reject(new Error((resp && resp.error) || "Lỗi xử lý Extension"));
+          return;
+        }
+        resolve(resp);
+      });
+    });
+  }
+
+  function escapeHtml(value) {
+    return String(value || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function renderHeaderAndStats(state) {
+    els.autoSyncToggle.checked = Boolean(state.autoSync);
+    if (state.apiBaseUrl) {
+      els.apiBaseUrlInput.value = state.apiBaseUrl;
+    }
+
+    if (state.token && state.user) {
+      els.authStatusText.textContent = `Đã kết nối: ${state.user.email || "ERP"}`;
+      els.loginPanel.classList.add("hidden");
+      els.logoutBtn.classList.remove("hidden");
+    } else {
+      els.authStatusText.textContent = "Chưa đăng nhập ERP (chỉ lưu nội bộ)";
+      els.loginPanel.classList.remove("hidden");
+      els.logoutBtn.classList.add("hidden");
+    }
+
+    const keys = Object.keys(state.capturedMap || {});
+    const synced = keys.filter((k) => Boolean(state.syncedKeys && state.syncedKeys[k])).length;
+    const pending = keys.length - synced;
+
+    els.statCaptured.textContent = String(keys.length);
+    els.statSynced.textContent = String(synced);
+    els.statPending.textContent = String(pending);
+    els.skuTabCount.textContent = String((state.erpSkus || []).length);
+    els.capturedTabCount.textContent = String(keys.length);
+    els.syncNowBtn.disabled = !state.token || pending === 0;
+
+    const sum = state.lastSyncSummary;
+    if (sum && (sum.error || sum.syncedCount > 0)) {
+      els.syncBanner.classList.remove("hidden");
+      if (sum.error) {
+        els.syncBanner.classList.add("error");
+        els.syncBanner.textContent = `Lỗi đồng bộ: ${sum.error}`;
+      } else {
+        els.syncBanner.classList.remove("error");
+        els.syncBanner.textContent =
+          `Đồng bộ gần nhất: ${sum.syncedCount} sp (+${sum.rowsCreated} mới, ` +
+          `${sum.rowsUpdated} cập nhật, +${sum.historyRowsCreated} lịch sử giá).`;
+      }
+    } else {
+      els.syncBanner.classList.add("hidden");
+    }
+  }
+
+  function populateCategories(skus) {
+    const prev = els.categoryFilter.value;
+    const cats = Array.from(
+      new Set((skus || []).map((s) => s.categoryName).filter(Boolean))
+    ).sort();
+    els.categoryFilter.innerHTML = '<option value="">Tất cả danh mục</option>';
+    for (const c of cats) {
+      const opt = document.createElement("option");
+      opt.value = c;
+      opt.textContent = c;
+      els.categoryFilter.appendChild(opt);
+    }
+    if (cats.includes(prev)) els.categoryFilter.value = prev;
+  }
+
+  function getFilteredSkus(state) {
+    const skus = state.erpSkus || [];
+    const cat = els.categoryFilter.value;
+    const q = H.normalizeText(els.skuSearchInput.value);
+    return skus.filter((s) => {
+      if (cat && s.categoryName !== cat) return false;
+      if (q) {
+        const hay = H.normalizeText(`${s.skuCode} ${s.name} ${s.brand} ${s.modelCode}`);
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  async function openSkuSearch(sku, platform) {
+    const kw = H.buildSmartKeyword(sku);
+    const url = H.buildSearchUrl(platform, kw);
+    if (!url) return;
+    await sendBg({ type: "MARK_VISITED", skuCode: sku.skuCode, platform });
+    currentState = (await sendBg({ type: "GET_STATE" })).state;
+    renderSkuList(currentState);
+    chrome.tabs.create({ url });
+  }
+
+  function renderSkuList(state) {
+    const list = getFilteredSkus(state);
+    if ((state.erpSkus || []).length === 0) {
+      els.skuList.innerHTML =
+        '<div class="empty">Đăng nhập ở trên để tải danh sách 65 SKU gợi ý từ ERP.</div>';
+      return;
+    }
+    if (list.length === 0) {
+      els.skuList.innerHTML = '<div class="empty">Không có SKU nào khớp bộ lọc.</div>';
+      return;
+    }
+
+    const visitedMap = state.visitedSkus || {};
+    els.skuList.innerHTML = list
+      .map((sku) => {
+        const visited = new Set(visitedMap[sku.skuCode] || []);
+        const kw = H.buildSmartKeyword(sku);
+        return `
+          <div class="item-card" data-sku="${escapeHtml(sku.skuCode)}">
+            <div class="item-head">
+              <span class="sku-code">${escapeHtml(sku.skuCode)}</span>
+              <span>${escapeHtml(sku.categoryName || "")}</span>
+            </div>
+            <div class="item-title">${escapeHtml(sku.name)}</div>
+            <div class="item-meta">
+              <span>Từ khóa: <b>${escapeHtml(kw)}</b></span>
+              <span>Giá ERP: <b>${escapeHtml(H.formatVnd(sku.currentPrice))}</b></span>
+            </div>
+            <div class="sku-actions">
+              <button class="plat-btn ${visited.has("shopee") ? "visited" : ""}" data-plat="shopee">
+                ${visited.has("shopee") ? "✓ " : ""}Shopee
+              </button>
+              <button class="plat-btn ${visited.has("tiktok_shop") ? "visited" : ""}" data-plat="tiktok_shop">
+                ${visited.has("tiktok_shop") ? "✓ " : ""}TikTok
+              </button>
+              <button class="plat-btn ${visited.has("lazada") ? "visited" : ""}" data-plat="lazada">
+                ${visited.has("lazada") ? "✓ " : ""}Lazada
+              </button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    els.skuList.querySelectorAll(".plat-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const card = btn.closest(".item-card");
+        const skuCode = card && card.getAttribute("data-sku");
+        const plat = btn.getAttribute("data-plat");
+        const sku = (state.erpSkus || []).find((s) => s.skuCode === skuCode);
+        if (sku && plat) await openSkuSearch(sku, plat);
+      });
+    });
+  }
+
+  function platformBadge(platform) {
+    if (platform === "shopee") return '<span class="badge badge-shopee">SHOPEE</span>';
+    if (platform === "lazada") return '<span class="badge badge-lazada">LAZADA</span>';
+    return '<span class="badge badge-tiktok">TIKTOK SHOP</span>';
+  }
+
+  function renderCapturedList(state) {
+    const entries = Object.entries(state.capturedMap || {})
+      .map(([key, item]) => ({
+        key,
+        item,
+        synced: Boolean(state.syncedKeys && state.syncedKeys[key]),
+      }))
+      .filter((entry) => !platformFilter || entry.item.platform === platformFilter)
+      .sort((a, b) =>
+        String(b.item.capturedAtUtc || "").localeCompare(String(a.item.capturedAtUtc || ""))
+      );
+
+    if (entries.length === 0) {
+      els.capturedList.innerHTML =
+        '<div class="empty">Chưa có sản phẩm nào. Hãy mở tab Shopee, TikTok Shop hoặc Lazada rồi lướt như bình thường!</div>';
+      return;
+    }
+
+    els.capturedList.innerHTML = entries
+      .slice(0, 120)
+      .map(({ item, synced }) => {
+        const origHtml =
+          item.originalPriceVnd && item.originalPriceVnd > item.priceVnd
+            ? `<s>${escapeHtml(H.formatVnd(item.originalPriceVnd))}</s>`
+            : "";
+        const matchHtml = item.matchedSku
+          ? `<span class="sku-code">→ ${escapeHtml(item.matchedSku.skuCode)}</span>`
+          : "";
+        const soldHtml = typeof item.sold === "number" ? ` • Đã bán ${item.sold}` : "";
+        return `
+          <div class="item-card">
+            <div class="item-head">
+              <div>${platformBadge(item.platform)} ${matchHtml}</div>
+              <span class="badge ${synced ? "badge-synced" : "badge-pending"}">
+                ${synced ? "Đã đẩy ERP" : "Chờ đẩy"}
+              </span>
+            </div>
+            <div class="item-title">${escapeHtml(item.name)}</div>
+            <div class="item-meta">
+              <span><b>${escapeHtml(H.formatVnd(item.priceVnd))}</b> ${origHtml}${escapeHtml(soldHtml)}</span>
+              <span>ID: ${escapeHtml(item.itemId)}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  function renderAll(state) {
+    currentState = state;
+    renderHeaderAndStats(state);
+    populateCategories(state.erpSkus || []);
+    renderSkuList(state);
+    renderCapturedList(state);
+  }
+
+  async function refresh() {
+    const res = await sendBg({ type: "GET_STATE" });
+    renderAll(res.state);
+  }
+
+  // Event bindings
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+      btn.classList.add("active");
+      const target = btn.getAttribute("data-tab") === "skus" ? "tabSkus" : "tabCaptured";
+      document.getElementById(target).classList.add("active");
+    });
+  });
+
+  document.querySelectorAll(".pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      document.querySelectorAll(".pill").forEach((p) => p.classList.remove("active"));
+      pill.classList.add("active");
+      platformFilter = pill.getAttribute("data-platform") || "";
+      if (currentState) renderCapturedList(currentState);
+    });
+  });
+
+  els.loginBtn.addEventListener("click", async () => {
+    els.loginError.classList.add("hidden");
+    els.loginBtn.disabled = true;
+    try {
+      const res = await sendBg({
+        type: "LOGIN",
+        apiBaseUrl: els.apiBaseUrlInput.value.trim(),
+        email: els.emailInput.value.trim(),
+        password: els.passwordInput.value,
+      });
+      renderAll(res.state);
+    } catch (err) {
+      els.loginError.textContent = err.message;
+      els.loginError.classList.remove("hidden");
+    } finally {
+      els.loginBtn.disabled = false;
+    }
+  });
+
+  els.logoutBtn.addEventListener("click", async () => {
+    const res = await sendBg({ type: "LOGOUT" });
+    renderAll(res.state);
+  });
+
+  els.autoSyncToggle.addEventListener("change", async () => {
+    const res = await sendBg({ type: "SET_CONFIG", autoSync: els.autoSyncToggle.checked });
+    renderAll(res.state);
+  });
+
+  els.reloadSkusBtn.addEventListener("click", async () => {
+    els.reloadSkusBtn.disabled = true;
+    try {
+      const res = await sendBg({ type: "LOAD_SKUS" });
+      renderAll(res.state);
+    } catch (err) {
+      els.syncBanner.classList.remove("hidden");
+      els.syncBanner.classList.add("error");
+      els.syncBanner.textContent = err.message;
+    } finally {
+      els.reloadSkusBtn.disabled = false;
+    }
+  });
+
+  els.categoryFilter.addEventListener("change", () => {
+    if (currentState) renderSkuList(currentState);
+  });
+  els.skuSearchInput.addEventListener("input", () => {
+    if (currentState) renderSkuList(currentState);
+  });
+
+  els.openNextSkuBtn.addEventListener("click", async () => {
+    if (!currentState) return;
+    const plat = els.nextPlatformSelect.value;
+    const visitedMap = currentState.visitedSkus || {};
+    const list = getFilteredSkus(currentState);
+    const nextSku =
+      list.find((s) => !(visitedMap[s.skuCode] || []).includes(plat)) || list[0];
+    if (nextSku) await openSkuSearch(nextSku, plat);
+  });
+
+  els.scanNowBtn.addEventListener("click", () => {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const tab = tabs && tabs[0];
+      if (!tab || !tab.id) return;
+      chrome.tabs.sendMessage(tab.id, { type: "SCAN_NOW" }, () => {
+        if (chrome.runtime.lastError) return;
+        window.setTimeout(() => refresh().catch(() => {}), 350);
+      });
+    });
+  });
+
+  els.syncNowBtn.addEventListener("click", async () => {
+    els.syncNowBtn.disabled = true;
+    try {
+      const res = await sendBg({ type: "SYNC_NOW" });
+      renderAll(res.state);
+    } catch (err) {
+      els.syncBanner.classList.remove("hidden");
+      els.syncBanner.classList.add("error");
+      els.syncBanner.textContent = err.message;
+    } finally {
+      els.syncNowBtn.disabled = false;
+    }
+  });
+
+  els.exportJsonBtn.addEventListener("click", async () => {
+    const res = await sendBg({ type: "EXPORT_DATA" });
+    const blob = new Blob([JSON.stringify(res.bundle, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const ts = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 16);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `erp-extension-capture-${ts}.json`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  els.clearBtn.addEventListener("click", async () => {
+    const res = await sendBg({ type: "CLEAR_CAPTURED" });
+    renderAll(res.state);
+  });
+
+  refresh().catch(() => {});
+})();
