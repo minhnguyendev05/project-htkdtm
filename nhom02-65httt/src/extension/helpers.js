@@ -11,6 +11,22 @@
     "www.tiktok.com",
   ]);
 
+  const ACCESSORY_REJECT_TOKENS = [
+    "lot chuot",
+    "pad chuot",
+    "tam lot",
+    "tui dung",
+    "hop dung",
+    "bao da",
+    "vo boc",
+    "op lung",
+    "mieng dan",
+    "day deo",
+    "dem tai",
+    "keycap",
+    "switch",
+  ];
+
   const SEARCH_KEYWORD_OVERRIDES = {
     "LOGI-MXA3S": "Logitech MX Anywhere 3S",
     "LOGI-MXM3S": "Logitech MX Master 3S",
@@ -35,6 +51,15 @@
       .trim();
   }
 
+  function escapeRegex(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function hasWord(haystackNorm, token) {
+    if (!haystackNorm || !token) return false;
+    return new RegExp(`(?:^|\\s)${escapeRegex(token)}(?=\\s|$)`).test(haystackNorm);
+  }
+
   function truncate(value, maxLen) {
     if (value == null) return undefined;
     const text = String(value).trim();
@@ -51,36 +76,46 @@
     }
     const text = String(raw).trim();
     if (!text) return null;
-
-    if (/^\d+(?:\.\d+)?$/.test(text)) {
-      const val = Math.round(Number(text));
-      return val >= 1000 && val <= 500_000_000 ? val : null;
-    }
-
-    const groupedMatch = text.match(/(\d{1,3}(?:[.,]\d{3})+|\d{4,9})/);
-    if (!groupedMatch) return null;
-    const digits = groupedMatch[1].replace(/[.,]/g, "");
-    const parsed = Number.parseInt(digits, 10);
-    if (!Number.isFinite(parsed) || parsed < 1000 || parsed > 500_000_000) {
+    // Ignore truncated prices like "2.5...₫" or "920.0…₫"
+    if (/^\d+(?:[.,]\d+)?\s*(?:\.\.\.|…)/.test(text)) {
       return null;
     }
-    return parsed;
+
+    // Check Vietnamese thousands-grouped integer first ("550.760", "1.082.767", "650,000")
+    if (/^\d{1,3}(?:[.,]\d{3})+$/.test(text)) {
+      const val = Number.parseInt(text.replace(/[.,]/g, ""), 10);
+      return Number.isFinite(val) && val >= 1000 && val <= 500_000_000 ? val : null;
+    }
+
+    // Plain integer or API decimal string with 1-2 decimal places ("245000", "245000.00")
+    if (/^\d{4,9}(?:\.\d{1,2})?$/.test(text)) {
+      const val = Math.round(Number(text));
+      return Number.isFinite(val) && val >= 1000 && val <= 500_000_000 ? val : null;
+    }
+
+    // Extract first grouped/integer token not immediately followed by ellipsis
+    const groupedMatch = text.match(/(\d{1,3}(?:[.,]\d{3})+|\d{4,9})(?!\s*(?:\.\.\.|…))/);
+    if (!groupedMatch) return null;
+    const parsed = Number.parseInt(groupedMatch[1].replace(/[.,]/g, ""), 10);
+    return Number.isFinite(parsed) && parsed >= 1000 && parsed <= 500_000_000 ? parsed : null;
   }
 
   function parseShopeeApiPrice(raw) {
     if (raw == null) return null;
-    const num = typeof raw === "number" ? raw : Number(raw);
-    if (Number.isFinite(num) && num > 0) {
-      if (num > 500_000_000) {
-        const scaled = Math.round(num / 100_000);
-        return scaled >= 1000 && scaled <= 500_000_000 ? scaled : null;
-      }
-      if (num >= 1000) {
-        return Math.round(num);
-      }
-      return null;
+    if (typeof raw === "number") {
+      if (!Number.isFinite(raw) || raw <= 0) return null;
+      const val = raw > 500_000_000 ? Math.round(raw / 100_000) : Math.round(raw);
+      return val >= 1000 && val <= 500_000_000 ? val : null;
     }
-    return parseVndPrice(raw);
+    const text = String(raw).trim();
+    if (!text) return null;
+    // Pure micro-unit integer string from Shopee API (e.g. "55076000000")
+    if (/^\d{9,15}$/.test(text)) {
+      const num = Number(text);
+      const val = num > 500_000_000 ? Math.round(num / 100_000) : num;
+      return val >= 1000 && val <= 500_000_000 ? val : null;
+    }
+    return parseVndPrice(text);
   }
 
   function parseSoldCount(raw) {
@@ -92,7 +127,6 @@
     const text = String(raw).trim().toLowerCase();
     if (!text) return undefined;
 
-    // Scaled suffixes: "Đã bán 1,2k+", "1,2k+ đã bán", "1.5k sold", "2tr"
     const scaled = text.match(/(\d+(?:[.,]\d+)?)\s*(k|tr|m|trieu)\+?(?=\s|$|\+|[^a-z])/i);
     if (scaled) {
       const base = Number.parseFloat(scaled[1].replace(",", "."));
@@ -102,7 +136,6 @@
       return Math.min(2_147_483_647, Math.round(base * mult));
     }
 
-    // Plain integer with optional thousands dots/commas: "Đã bán 1.250", "523+ đã bán"
     const plain = text.match(/(\d{1,3}(?:[.,]\d{3})+|\d+)/);
     if (!plain) return undefined;
     const digits = plain[1].replace(/[.,]/g, "");
@@ -144,7 +177,7 @@
           return clean.length <= 500 ? clean : clean.slice(0, 500);
         }
       } catch (_) {
-        // Fall through to canonical URL synthesis below
+        // Fall through to canonical synthesis
       }
     }
     const baseItemId = String(itemId || "").split("_v")[0];
@@ -163,10 +196,11 @@
     return undefined;
   }
 
-  function guessMatchedSku(title, erpSkus) {
+  function guessMatchedSku(title, erpSkus, priceVnd = null) {
     if (!title || !Array.isArray(erpSkus) || erpSkus.length === 0) return null;
     const titleNorm = normalizeText(title);
     if (!titleNorm) return null;
+    const titleWordSet = new Set(titleNorm.split(" "));
 
     let best = null;
     let bestScore = 0;
@@ -177,23 +211,35 @@
       const nameNorm = normalizeText(sku.name || "");
       if (!nameNorm) continue;
 
-      const brandHit = brandNorm ? titleNorm.includes(brandNorm) : false;
-      const modelTokens = modelNorm.split(" ").filter((t) => t.length >= 2);
+      // Reject pure accessories unless the ERP SKU itself is that accessory
+      const isAccessoryListing = ACCESSORY_REJECT_TOKENS.some(
+        (tok) => titleNorm.includes(tok) && !nameNorm.includes(tok) && !modelNorm.includes(tok)
+      );
+      if (isAccessoryListing) continue;
+
+      // Guard by realistic price ratio (0.35x .. 2.35x) if prices known
+      const obsPrice = Number(priceVnd);
+      const refPrice = Number(sku.currentPrice);
+      if (Number.isFinite(obsPrice) && obsPrice > 0 && Number.isFinite(refPrice) && refPrice > 0) {
+        const ratio = obsPrice / refPrice;
+        if (ratio < 0.35 || ratio > 2.35) continue;
+      }
+
+      const brandHit = brandNorm ? hasWord(titleNorm, brandNorm) : false;
+      const modelTokens = modelNorm.split(" ").filter(Boolean);
+      // Require BOTH word-boundary hit on every model token AND brand match for model match
       const exactModelHit =
-        modelTokens.length > 0 && modelTokens.every((t) => titleNorm.includes(t));
+        modelTokens.length > 0 && modelTokens.every((t) => hasWord(titleNorm, t));
 
       let score = 0;
       if (exactModelHit && brandHit) {
         score = 0.94;
-      } else if (exactModelHit) {
-        score = 0.82;
-      } else {
+      } else if (brandHit) {
         const skuWords = nameNorm.split(" ").filter((w) => w.length >= 2);
-        const titleWordSet = new Set(titleNorm.split(" "));
         const overlap = skuWords.filter((w) => titleWordSet.has(w)).length;
         const ratio = skuWords.length > 0 ? overlap / skuWords.length : 0;
-        if (brandHit && ratio >= 0.55) {
-          score = Math.min(0.88, 0.55 + ratio * 0.35);
+        if (ratio >= 0.65) {
+          score = Math.min(0.89, 0.55 + ratio * 0.35);
         }
       }
 
@@ -257,7 +303,6 @@
   }
 
   function toCdpApiItem(item) {
-    // Strictly emit only fields permitted by backend `CdpCaptureItem` (extra="forbid")
     const out = {
       itemId: truncate(item.itemId, 120),
       name: truncate(item.name, 500),

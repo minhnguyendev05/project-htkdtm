@@ -14,13 +14,21 @@
     }
     const str = String(raw).trim();
     if (!str) return null;
-    if (/^\d+(?:\.\d+)?$/.test(str)) {
+    if (/^\d+(?:[.,]\d+)?\s*(?:\.\.\.|…)/.test(str)) return null;
+
+    // Vietnamese thousands-grouped integer first ("550.760", "1.082.767", "650,000")
+    if (/^\d{1,3}(?:[.,]\d{3})+$/.test(str)) {
+      const val = Number.parseInt(str.replace(/[.,]/g, ""), 10);
+      return Number.isFinite(val) && val >= 1000 && val <= 500_000_000 ? val : null;
+    }
+    // Pure integer (including Shopee micro-unit integer strings) or 1-2 decimal string
+    if (/^\d{4,15}(?:\.\d{1,2})?$/.test(str)) {
       const n = Number(str);
-      if (n <= 0) return null;
+      if (!Number.isFinite(n) || n <= 0) return null;
       const val = n > 500_000_000 ? Math.round(n / 100_000) : Math.round(n);
       return val >= 1000 && val <= 500_000_000 ? val : null;
     }
-    const m = str.match(/(\d{1,3}(?:[.,]\d{3})+|\d{4,9})/);
+    const m = str.match(/(\d{1,3}(?:[.,]\d{3})+|\d{4,9})(?!\s*(?:\.\.\.|…))/);
     if (!m) return null;
     const parsed = Number.parseInt(m[1].replace(/[.,]/g, ""), 10);
     return Number.isFinite(parsed) && parsed >= 1000 && parsed <= 500_000_000 ? parsed : null;
@@ -145,20 +153,16 @@
         candidates.push({ model: m, priceVnd: mPrice, index: i });
       }
 
-      // Only emit separate variant rows when there are >= 2 distinct prices (e.g. 64GB vs 128GB)
       if (seenPrices.size >= 2) {
         base.hasVariants = true;
-        const usedPriceLabels = new Set();
+        const usedPrices = new Set();
         let addedVariants = 0;
         for (const cand of candidates) {
           if (addedVariants >= 12) break;
           const mName = String(cand.model.name).trim();
-          const priceKey = `${cand.priceVnd}|${mName.toLowerCase()}`;
-          if (usedPriceLabels.has(priceKey)) continue;
-          // Skip identical-price variants once one representative at that price exists
-          if (usedPriceLabels.has(String(cand.priceVnd))) continue;
-          usedPriceLabels.add(String(cand.priceVnd));
-          usedPriceLabels.add(priceKey);
+          const pKey = String(cand.priceVnd);
+          if (usedPrices.has(pKey)) continue;
+          usedPrices.add(pKey);
 
           const mOrig = parseShopeeNumPrice(cand.model.price_before_discount);
           const vId = cand.model.modelid || cand.model.model_id || cand.index;
@@ -179,14 +183,52 @@
     return results;
   }
 
+  function pushShopeeCandidate(candidate, results, seenIds) {
+    const basic =
+      candidate && candidate.item_basic && typeof candidate.item_basic === "object"
+        ? candidate.item_basic
+        : candidate;
+    if (!basic || typeof basic !== "object") return;
+    if ((basic.itemid || basic.item_id) && (basic.name || basic.title)) {
+      const parsed = extractShopeeBasicItem(basic);
+      if (parsed && !seenIds.has(parsed.itemId)) {
+        seenIds.add(parsed.itemId);
+        results.push(parsed);
+      }
+    }
+  }
+
   function extractShopeeItems(payload) {
     if (!payload || typeof payload !== "object") return [];
     const results = [...extractShopeePdp(payload)];
     const seenIds = new Set(results.map((r) => r.itemId));
 
+    // Direct fast-paths for common Shopee search/recommend containers
+    const directArrays = [
+      payload.items,
+      payload.data && payload.data.items,
+      payload.data && payload.data.item_list,
+    ];
+    for (const arr of directArrays) {
+      if (Array.isArray(arr)) {
+        for (const entry of arr) pushShopeeCandidate(entry, results, seenIds);
+      }
+    }
+    const sections = payload.data && payload.data.sections;
+    if (Array.isArray(sections)) {
+      for (const sec of sections) {
+        const list = sec && sec.data && sec.data.item;
+        if (Array.isArray(list)) {
+          for (const entry of list) pushShopeeCandidate(entry, results, seenIds);
+        }
+      }
+    }
+    if (results.length > 0) return results;
+
+    // Fallback deep BFS for nested Shopee API structures
     const queue = [payload];
     let steps = 0;
-    while (queue.length > 0 && steps < 3000) {
+    while (queue.length > 0 && steps < 15000) {
       const cur = queue.shift();
       steps += 1;
       if (!cur || typeof cur !== "object") continue;
@@ -198,15 +240,7 @@
         continue;
       }
 
-      const candidate = cur.item_basic && typeof cur.item_basic === "object" ? cur.item_basic : cur;
-      if ((candidate.itemid || candidate.item_id) && (candidate.name || candidate.title)) {
-        const parsed = extractShopeeBasicItem(candidate);
-        if (parsed && !seenIds.has(parsed.itemId)) {
-          seenIds.add(parsed.itemId);
-          results.push(parsed);
-        }
-      }
-
+      pushShopeeCandidate(cur, results, seenIds);
       for (const k of Object.keys(cur)) {
         if (k === "models" || k === "tier_variations") continue;
         const val = cur[k];
@@ -223,7 +257,10 @@
 
     const listItems =
       (payload.mods && Array.isArray(payload.mods.listItems) && payload.mods.listItems) ||
-      (payload.data && payload.data.mods && Array.isArray(payload.data.mods.listItems) && payload.data.mods.listItems) ||
+      (payload.data &&
+        payload.data.mods &&
+        Array.isArray(payload.data.mods.listItems) &&
+        payload.data.mods.listItems) ||
       [];
 
     for (const it of listItems) {
@@ -253,9 +290,11 @@
       if (it.sellerName) row.shopName = String(it.sellerName).trim();
       const brand = normalizeBrand(it.brandName);
       if (brand) row.brand = brand;
-      if (url) row.url = url;
-      seen.add(row.itemId);
-      results.push(row);
+      if (url && !seen.has(row.itemId)) row.url = url;
+      if (!seen.has(row.itemId)) {
+        seen.add(row.itemId);
+        results.push(row);
+      }
     }
     return results;
   }
@@ -267,7 +306,7 @@
     const queue = [payload];
     let steps = 0;
 
-    while (queue.length > 0 && steps < 3000) {
+    while (queue.length > 0 && steps < 5000) {
       const cur = queue.shift();
       steps += 1;
       if (!cur || typeof cur !== "object") continue;
@@ -321,15 +360,9 @@
     if (!url) return false;
     const host = (hostname || "").toLowerCase();
     if (host.includes("shopee.vn")) {
-      return (
-        url.includes("/api/v4/search/") ||
-        url.includes("/api/v4/pdp/") ||
-        url.includes("/api/v4/item/") ||
-        url.includes("/api/v4/recommend/") ||
-        url.includes("/api/v4/pages/") ||
-        url.includes("/api/v2/search_items") ||
-        url.includes("/api/v2/item/get")
-      );
+      if (!url.includes("/api/")) return false;
+      const skip = ["/account/", "/cart/", "/chat/", "/notification/", "/tracking/", "/analytics/", "/event/"];
+      return !skip.some((p) => url.includes(p));
     }
     if (host.includes("lazada.vn")) {
       return url.includes("ajax=true") || url.includes("mtop.lazada") || url.includes("/catalog/");
@@ -353,7 +386,6 @@
     return [];
   }
 
-  // Export for Node unit testing
   if (typeof module !== "undefined" && module.exports) {
     module.exports = {
       parseShopeeNumPrice,
@@ -368,7 +400,6 @@
     };
   }
 
-  // Browser MAIN-world runtime hook
   if (typeof window === "undefined" || !window.location) return;
   if (window.__erpClipperBridgeInstalled) return;
   window.__erpClipperBridgeInstalled = true;
@@ -397,14 +428,14 @@
     }
   });
 
-  function handleJsonText(urlStr, text) {
+  function handleJsonText(text) {
     try {
       if (!text || text.length < 20) return;
       const parsed = JSON.parse(text);
       const items = extractByHost(window.location.hostname, parsed);
       if (items.length > 0) dispatchItems(items);
     } catch (_) {
-      // Ignore non-JSON or malformed payloads
+      // Ignore non-JSON payloads
     }
   }
 
@@ -413,21 +444,20 @@
     window.fetch = function (...args) {
       const promise = origFetch.apply(this, args);
       try {
+        const first = args[0];
         const reqUrl =
-          typeof args[0] === "string" ? args[0] : args[0] && args[0].url ? args[0].url : "";
+          typeof first === "string"
+            ? first
+            : (first && (first.url || first.href)) || String(first || "");
         if (shouldInspectUrl(window.location.hostname, reqUrl)) {
           promise
             .then((resp) => {
               if (!resp || !resp.ok || typeof resp.clone !== "function") return;
-              const ct = (resp.headers && resp.headers.get("content-type")) || "";
-              if (ct && !ct.includes("json")) return;
-              return resp.clone().text().then((txt) => handleJsonText(reqUrl, txt));
+              return resp.clone().text().then((txt) => handleJsonText(txt));
             })
             .catch(() => {});
         }
-      } catch (_) {
-        // Never break page fetch behavior
-      }
+      } catch (_) {}
       return promise;
     };
   }
@@ -448,7 +478,7 @@
               try {
                 if (this.status >= 200 && this.status < 300) {
                   if (!this.responseType || this.responseType === "text") {
-                    handleJsonText(this.__erpUrl, this.responseText);
+                    handleJsonText(this.responseText);
                   } else if (this.responseType === "json" && this.response) {
                     const items = extractByHost(window.location.hostname, this.response);
                     if (items.length > 0) dispatchItems(items);

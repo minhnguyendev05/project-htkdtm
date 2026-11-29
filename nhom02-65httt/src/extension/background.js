@@ -97,8 +97,20 @@ async function loadErpSkus() {
     token: state.token,
   });
   const skus = Array.isArray(res && res.data) ? res.data : [];
-  await saveState({ erpSkus: skus });
+  const capturedMap = recomputeMatchesOnMap(state.capturedMap || {}, skus);
+  await saveState({ erpSkus: skus, capturedMap });
   return skus;
+}
+
+function recomputeMatchesOnMap(capturedMap, erpSkus) {
+  const next = {};
+  for (const [k, item] of Object.entries(capturedMap || {})) {
+    next[k] = {
+      ...item,
+      matchedSku: H.guessMatchedSku(item.name, erpSkus, item.priceVnd),
+    };
+  }
+  return next;
 }
 
 function isBetterShopName(incoming, existing) {
@@ -159,7 +171,7 @@ async function ingestCapturedItems(incomingItems) {
     if (!clean) continue;
     const key = `${clean.platform}:${clean.itemId}`;
     const existing = capturedMap[key];
-    const matched = H.guessMatchedSku(clean.name, erpSkus);
+    const matched = H.guessMatchedSku(clean.name, erpSkus, clean.priceVnd);
 
     if (!existing) {
       addedCount += 1;
@@ -255,7 +267,16 @@ async function syncUnsyncedItems(forceAll = false) {
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  updateBadge().catch(() => {});
+  (async () => {
+    const state = await getState();
+    if ((state.erpSkus || []).length > 0 && Object.keys(state.capturedMap || {}).length > 0) {
+      await saveState({
+        capturedMap: recomputeMatchesOnMap(state.capturedMap, state.erpSkus),
+      });
+    } else {
+      await updateBadge();
+    }
+  })().catch(() => {});
 });
 
 chrome.runtime.onStartup.addListener(() => {

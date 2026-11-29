@@ -11,6 +11,7 @@
   const sentFingerprints = new Map();
   let scanTimer = null;
   let scrollTimer = null;
+  let lastScannedHref = window.location.href;
 
   function showToast(addedCount, upgradedCount) {
     if ((!addedCount && !upgradedCount) || !document.body) return;
@@ -192,8 +193,9 @@
   function extractNumberTokens(text) {
     const matches = [];
     const normalized = String(text || "").replace(/\s+/g, " ");
+    // Match VND numbers while skipping truncated values like "2.5...₫" or "920.0...₫"
     const regex =
-      /(?:₫|đ)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,9})|(\d{1,3}(?:[.,]\d{3})+)\s*(?:₫|đ|vnd)/gi;
+      /(?:₫|đ)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,9})(?!\s*(?:\.\.\.|…))|(\d{1,3}(?:[.,]\d{3})+|\d{4,9})(?!\s*(?:\.\.\.|…))\s*(?:₫|đ|vnd)/gi;
     let m;
     while ((m = regex.exec(normalized)) !== null) {
       const val = H.parseVndPrice(m[1] || m[2]);
@@ -205,7 +207,6 @@
   function findPricesInElement(el) {
     if (!el) return { priceVnd: null, priceMaxVnd: undefined, originalPriceVnd: undefined };
 
-    // First look specifically for struck-through original prices
     let struckOriginal;
     const strikeNodes = el.querySelectorAll(
       'del, s, [style*="line-through"], [class*="line-through"], [class*="pdp-price_type_deleted"]'
@@ -215,6 +216,29 @@
       if (vals.length > 0) {
         struckOriginal = Math.max(...vals);
         break;
+      }
+    }
+
+    // Also inspect computed CSS text-decoration-line for Shopee obfuscated strikethrough classes
+    if (!struckOriginal) {
+      const candidates = el.querySelectorAll("span, div");
+      let checked = 0;
+      for (const node of candidates) {
+        if (checked > 35) break;
+        if (node.children.length > 1) continue;
+        const txt = (node.innerText || node.textContent || "").trim();
+        if (!txt || txt.length > 24 || !/\d/.test(txt)) continue;
+        checked += 1;
+        try {
+          const deco = window.getComputedStyle(node).textDecorationLine || "";
+          if (deco.includes("line-through")) {
+            const vals = extractNumberTokens(txt);
+            if (vals.length > 0) {
+              struckOriginal = Math.max(...vals);
+              break;
+            }
+          }
+        } catch (_) {}
       }
     }
 
@@ -231,14 +255,20 @@
     const sorted = [...pool].sort((a, b) => a - b);
     const priceVnd = sorted[0];
 
-    const isRangeText = /(?:₫|đ)?\s*\d[\d.,]+\s*[-–~]\s*(?:₫|đ)?\s*\d[\d.,]+/.test(text);
+    const hasDiscountBadge = /(?:^|\s)-\s*\d{1,2}\s*%/.test(text);
+    const isRangeText = /(?:₫|đ)?\s*\d[\d.,]+\s*(?:[-–~])\s*(?:₫|đ)?\s*\d[\d.,]+/.test(text);
+
     let priceMaxVnd;
-    if (sorted.length > 1 && sorted[sorted.length - 1] > priceVnd && isRangeText) {
+    let originalPriceVnd =
+      struckOriginal && struckOriginal > priceVnd ? struckOriginal : undefined;
+
+    if (!originalPriceVnd && hasDiscountBadge && sorted.length >= 2) {
+      // With a -XX% discount badge, higher price on the card is the original price
+      const candidateOrig = sorted[sorted.length - 1];
+      if (candidateOrig > priceVnd) originalPriceVnd = candidateOrig;
+    } else if (isRangeText && sorted.length >= 2 && sorted[sorted.length - 1] > priceVnd) {
       priceMaxVnd = sorted[sorted.length - 1];
     }
-
-    const originalPriceVnd =
-      struckOriginal && struckOriginal > priceVnd ? struckOriginal : undefined;
 
     return {
       priceVnd,
@@ -505,8 +535,11 @@
   }
 
   function scheduleDomScan() {
+    if (window.location.href !== lastScannedHref) {
+      lastScannedHref = window.location.href;
+    }
     window.clearTimeout(scanTimer);
-    scanTimer = window.setTimeout(() => runDomScan(false), 700);
+    scanTimer = window.setTimeout(() => runDomScan(false), 600);
   }
 
   function initDomObservers() {
