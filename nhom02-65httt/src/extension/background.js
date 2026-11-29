@@ -149,6 +149,10 @@ function isBetterShopName(incoming, existing) {
 
 function mergeCapturedRecord(existing, clean, matched) {
   const preferIncomingApi = clean.captureSource === "api" && existing.captureSource !== "api";
+  const ratingZero = Boolean(
+    clean.ratingZeroConfirmed ||
+      (existing.ratingZeroConfirmed && clean.ratingStar === undefined)
+  );
   const merged = {
     ...existing,
     ...(preferIncomingApi ? clean : {}),
@@ -158,7 +162,12 @@ function mergeCapturedRecord(existing, clean, matched) {
     hasVariants: Boolean(clean.hasVariants || existing.hasVariants),
     variantName: clean.variantName || existing.variantName,
     sold: clean.sold !== undefined ? clean.sold : existing.sold,
-    ratingStar: clean.ratingStar !== undefined ? clean.ratingStar : existing.ratingStar,
+    ratingStar: ratingZero
+      ? undefined
+      : clean.ratingStar !== undefined
+        ? clean.ratingStar
+        : existing.ratingStar,
+    ratingZeroConfirmed: ratingZero || undefined,
     shopName: isBetterShopName(clean.shopName, existing.shopName)
       ? clean.shopName
       : existing.shopName,
@@ -196,6 +205,26 @@ async function ingestCapturedItems(incomingItems) {
   for (const raw of incomingItems || []) {
     const clean = H.sanitizeCapturedItem(raw);
     if (!clean) continue;
+
+    // Inherit parent listing sold/rating into variant entries when missing
+    const baseItemId = String(clean.itemId).split("_v")[0];
+    if (clean.itemId !== baseItemId) {
+      const parent = capturedMap[`${clean.platform}:${baseItemId}`];
+      if (parent) {
+        if (clean.sold === undefined && parent.sold !== undefined) clean.sold = parent.sold;
+        if (clean.ratingZeroConfirmed === undefined && parent.ratingZeroConfirmed) {
+          clean.ratingZeroConfirmed = true;
+          clean.ratingStar = undefined;
+        } else if (
+          !clean.ratingZeroConfirmed &&
+          clean.ratingStar === undefined &&
+          parent.ratingStar !== undefined
+        ) {
+          clean.ratingStar = parent.ratingStar;
+        }
+      }
+    }
+
     const key = `${clean.platform}:${clean.itemId}`;
     const existing = capturedMap[key];
     const matched = H.guessMatchedSku(clean.name, erpSkus, clean.priceVnd);
@@ -209,6 +238,18 @@ async function ingestCapturedItems(incomingItems) {
       if (changed) {
         updatedCount += 1;
         delete syncedKeys[key];
+      }
+    }
+
+    // Propagate parent sold count to existing variant rows missing sold
+    if (clean.itemId === baseItemId && clean.sold !== undefined) {
+      const variantPrefix = `${clean.platform}:${baseItemId}_v`;
+      for (const [vKey, vItem] of Object.entries(capturedMap)) {
+        if (vKey.startsWith(variantPrefix) && vItem.sold === undefined) {
+          capturedMap[vKey] = { ...vItem, sold: clean.sold };
+          updatedCount += 1;
+          delete syncedKeys[vKey];
+        }
       }
     }
   }

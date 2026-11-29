@@ -56,7 +56,7 @@
       item.priceMaxVnd ?? "",
       item.originalPriceVnd ?? "",
       item.sold ?? "",
-      item.ratingStar ?? "",
+      item.ratingZeroConfirmed ? "0" : item.ratingStar ?? "",
       item.shopName ?? "",
       item.brand ?? "",
       item.captureSource ?? "",
@@ -75,11 +75,13 @@
       } else {
         // Merge preferring API over DOM and keeping non-empty metadata
         const preferNew = clean.captureSource === "api" && prev.captureSource !== "api";
+        const ratingZero = Boolean(clean.ratingZeroConfirmed || prev.ratingZeroConfirmed);
         dedupPage.set(key, {
           ...prev,
           ...(preferNew ? clean : {}),
           sold: clean.sold ?? prev.sold,
-          ratingStar: clean.ratingStar ?? prev.ratingStar,
+          ratingStar: ratingZero ? undefined : clean.ratingStar ?? prev.ratingStar,
+          ratingZeroConfirmed: ratingZero || undefined,
           shopName: clean.shopName || prev.shopName,
           brand: clean.brand || prev.brand,
           originalPriceVnd: clean.originalPriceVnd ?? prev.originalPriceVnd,
@@ -289,8 +291,15 @@
 
   function extractRatingFromElement(el) {
     if (!el) return undefined;
-    const text = (el.innerText || el.textContent || "").replace(/\s+/g, " ");
-    const match = text.match(/(?:^|\s)([34]\.\d|5\.0)(?=\s|$|\n)/);
+    const rawText = (el.innerText || el.textContent || "").replace(/\s+/g, " ");
+    if (/(?:no ratings yet|chưa có đánh giá|0\s*out of\s*5)/i.test(rawText)) {
+      return null;
+    }
+    // Strip shop ratings ("4.9 Shop Rating") and hardware versions ("Bluetooth 5.0", "USB 3.0")
+    const cleaned = rawText
+      .replace(/[1-5](?:[.,]\d+)?\s*(?:shop rating|đánh giá shop)/gi, " ")
+      .replace(/(?:bluetooth|bt|usb|hdmi|wifi|wi-fi|version|ver|pcie|gen)\s*\d+(?:\.\d+)?/gi, " ");
+    const match = cleaned.match(/(?:^|\s)([34]\.\d|5\.0)(?=\s|$|\n)/);
     if (match) return H.parseRating(match[1]);
     return undefined;
   }

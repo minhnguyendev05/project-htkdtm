@@ -270,7 +270,8 @@
     const orig = parseShopeeApiPrice(raw.originalPriceVnd);
     const priceMax = parseShopeeApiPrice(raw.priceMaxVnd);
     const sold = parseSoldCount(raw.sold);
-    const ratingStar = parseRating(raw.ratingStar);
+    const ratingZeroConfirmed = raw.ratingStar === null || Boolean(raw.ratingZeroConfirmed);
+    const ratingStar = ratingZeroConfirmed ? undefined : parseRating(raw.ratingStar);
     const shopName = truncate(raw.shopName, 150);
     const brand = truncate(raw.brand, 100);
     const variantName = truncate(raw.variantName, 120);
@@ -287,6 +288,7 @@
       capturedAtUtc,
       captureSource,
     };
+    if (ratingZeroConfirmed) clean.ratingZeroConfirmed = true;
     if (shopId) clean.shopId = shopId;
     if (orig && orig > priceVnd) clean.originalPriceVnd = orig;
     if (priceMax && priceMax > priceVnd) clean.priceMaxVnd = priceMax;

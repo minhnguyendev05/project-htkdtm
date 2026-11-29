@@ -70,8 +70,9 @@
     return clean;
   }
 
-  function extractShopeeBasicItem(basic, shopNameOverride) {
+  function extractShopeeBasicItem(basic, overrides) {
     if (!basic || typeof basic !== "object") return null;
+    const opts = typeof overrides === "string" ? { shopName: overrides } : overrides || {};
     const itemId = basic.itemid || basic.item_id;
     const shopId = basic.shopid || basic.shop_id;
     const title = basic.name || basic.title;
@@ -91,15 +92,30 @@
     const originalPriceVnd = origRaw && origRaw > priceVnd ? origRaw : undefined;
 
     const soldRaw =
-      basic.historical_sold != null && basic.historical_sold > 0
-        ? basic.historical_sold
-        : basic.sold;
+      opts.sold != null
+        ? opts.sold
+        : basic.historical_sold != null && basic.historical_sold > 0
+          ? basic.historical_sold
+          : basic.sold;
     const sold = parseCount(soldRaw);
-    const ratingStar = parseStar(
-      (basic.item_rating && basic.item_rating.rating_star) || basic.rating_star
-    );
+
+    const rawRatingCount =
+      opts.ratingCount !== undefined
+        ? opts.ratingCount
+        : Array.isArray(basic.item_rating && basic.item_rating.rating_count)
+          ? basic.item_rating.rating_count[0]
+          : basic.cmt_count;
+    const ratingStar =
+      rawRatingCount === 0
+        ? null
+        : parseStar(
+            opts.ratingStar !== undefined
+              ? opts.ratingStar
+              : (basic.item_rating && basic.item_rating.rating_star) || basic.rating_star
+          );
+
     const shopName =
-      shopNameOverride ||
+      opts.shopName ||
       basic.shop_name ||
       (basic.shop_location ? `Shopee (${basic.shop_location})` : undefined);
 
@@ -120,7 +136,8 @@
     }
     if (originalPriceVnd) out.originalPriceVnd = originalPriceVnd;
     if (sold !== undefined) out.sold = sold;
-    if (ratingStar !== undefined) out.ratingStar = ratingStar;
+    if (ratingStar === null) out.ratingStar = null;
+    else if (ratingStar !== undefined) out.ratingStar = ratingStar;
     if (shopName) out.shopName = String(shopName).trim();
     const brand = normalizeBrand(basic.brand);
     if (brand) out.brand = brand;
@@ -134,8 +151,33 @@
     if (!item || typeof item !== "object" || (!item.itemid && !item.item_id)) return [];
 
     const shopInfo = rootData.shop_detailed || rootData.shop_info || {};
+    const productReview = rootData.product_review || {};
     const shopName = shopInfo.name || (shopInfo.account && shopInfo.account.username) || item.shop_name;
-    const base = extractShopeeBasicItem(item, shopName);
+    const soldOverride =
+      productReview.historical_sold != null && productReview.historical_sold > 0
+        ? productReview.historical_sold
+        : productReview.global_sold_count != null && productReview.global_sold_count > 0
+          ? productReview.global_sold_count
+          : item.historical_sold != null && item.historical_sold > 0
+            ? item.historical_sold
+            : item.sold;
+    const ratingCount =
+      productReview.total_rating_count !== undefined
+        ? productReview.total_rating_count
+        : Array.isArray(item.item_rating && item.item_rating.rating_count)
+          ? item.item_rating.rating_count[0]
+          : undefined;
+    const ratingStar =
+      productReview.rating_star !== undefined
+        ? productReview.rating_star
+        : item.item_rating && item.item_rating.rating_star;
+
+    const base = extractShopeeBasicItem(item, {
+      shopName,
+      sold: soldOverride,
+      ratingStar,
+      ratingCount,
+    });
     if (!base) return [];
 
     const results = [base];
