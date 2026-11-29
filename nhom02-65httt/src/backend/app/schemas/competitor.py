@@ -255,6 +255,17 @@ class CompetitorMatchReviewCreate(ApiModel):
         return self
 
 
+class CompetitorSummaryRead(ApiModel):
+    """Aggregated tracked competitor storefront summary matching frontend Competitor."""
+
+    id: str
+    name: str
+    marketplace_code: str
+    store_url: str
+    status: Literal["TRACKING", "PAUSED"]
+    listing_count: int
+
+
 class CompetitorPriceRead(ApiModel):
     """Canonical competitor listing from the shared 18-table schema."""
 

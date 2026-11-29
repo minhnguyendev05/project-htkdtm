@@ -10,6 +10,7 @@ from app.api.v1.endpoints import (
     channels,
     competitors,
     dashboard,
+    erp,
     executions,
     health,
     pricing,
@@ -23,6 +24,7 @@ api_router.include_router(health.router)
 api_router.include_router(auth.router)
 api_router.include_router(users.router)
 api_router.include_router(audit_logs.router)
+api_router.include_router(erp.router)
 api_router.include_router(channels.router)
 api_router.include_router(competitors.router)
 api_router.include_router(dashboard.router)

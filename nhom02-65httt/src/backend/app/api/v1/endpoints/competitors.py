@@ -29,12 +29,75 @@ from app.schemas.competitor import (
     CompetitorMatchReviewCreate,
     CompetitorPriceHistoryRead,
     CompetitorPriceRead,
+    CompetitorSummaryRead,
     CrawlerRunCreate,
     CrawlerRunRead,
 )
 from app.services.audit import record_audit_log
 
 router = APIRouter(tags=["competitors"])
+
+_MARKETPLACE_HOME_URLS: dict[str, str] = {
+    "SHOPEE": "https://shopee.vn",
+    "LAZADA": "https://www.lazada.vn",
+    "TIKI": "https://tiki.vn",
+    "TIKTOK_SHOP": "https://shop.tiktok.com",
+    "WEBSITE": "https://cellphones.com.vn",
+}
+
+
+@router.get("/competitors", response_model=Envelope[list[CompetitorSummaryRead]])
+def list_competitors(
+    _: User = Depends(require_permission(Permission.COMPETITOR_READ)),
+    db: Session = Depends(get_db),
+) -> Envelope[list[CompetitorSummaryRead]]:
+    """Aggregate tracked competitor storefronts from observed competitor_prices."""
+    rows = db.execute(
+        select(
+            CompetitorPrice.competitor_name,
+            CompetitorPrice.marketplace_code,
+            CompetitorPrice.source_url,
+            CompetitorPrice.match_status,
+        ).order_by(
+            CompetitorPrice.competitor_name.asc(),
+            CompetitorPrice.marketplace_code.asc(),
+        )
+    ).all()
+
+    grouped: dict[tuple[str, str], dict[str, object]] = {}
+    for comp_name, marketplace_code, source_url, m_status in rows:
+        key = (comp_name, marketplace_code)
+        entry = grouped.get(key)
+        if entry is None:
+            fallback_url = _MARKETPLACE_HOME_URLS.get(marketplace_code.upper(), "https://shopee.vn")
+            entry = {
+                "name": comp_name,
+                "marketplace_code": marketplace_code,
+                "store_url": source_url or fallback_url,
+                "active": False,
+                "count": 0,
+            }
+            grouped[key] = entry
+        entry["count"] = int(entry["count"]) + 1
+        if m_status != "REJECTED":
+            entry["active"] = True
+        if source_url and entry["store_url"] == _MARKETPLACE_HOME_URLS.get(
+            marketplace_code.upper(), "https://shopee.vn"
+        ):
+            entry["store_url"] = source_url
+
+    data = [
+        CompetitorSummaryRead(
+            id=f"comp-{idx}",
+            name=str(item["name"]),
+            marketplace_code=str(item["marketplace_code"]),
+            store_url=str(item["store_url"]),
+            status="TRACKING" if item["active"] else "PAUSED",
+            listing_count=int(item["count"]),
+        )
+        for idx, item in enumerate(grouped.values(), start=1)
+    ]
+    return Envelope(data=data)
 
 
 @router.get(
