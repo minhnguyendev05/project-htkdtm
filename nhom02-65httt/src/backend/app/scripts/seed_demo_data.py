@@ -1,4 +1,10 @@
-"""Idempotent full-stack demo seed: 65 tech SKUs, ERP costs/inventory, market data, ML & syncs.
+"""Idempotent full-stack real-data seed: 65 tech SKUs, real crawl market data, real UCI sales.
+
+Zero synthetic price/sales formulas:
+- Layer 1 (competitors): loaded from `data/real_market_crawl.json.gz` (live crawl from
+  Tiki Open API v2, Shopee via LichSuGia, Lazada Direct PDP, MemoryZone, GiaReVN).
+- Layer 2 (sales): loaded from `data/real_uci_sales.csv.gz` (cleaned real invoices from
+  UCI Online Retail #352 mapped 1-to-1 to the 65 internal tech SKUs).
 
 Usage:
     python -m app.scripts.seed_demo_data
@@ -6,15 +12,19 @@ Usage:
 
 from __future__ import annotations
 
+import csv
+import gzip
+import io
 import json
-import math
+import statistics
 import sys
+import uuid
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -40,6 +50,7 @@ from app.models.market import (
 from app.models.pricing import ModelRun, PriceRecommendation, PriceSyncLog, PricingRule
 from app.models.user import User
 from app.schemas.pricing import PricingRunRequest, RecommendationDecisionRequest
+from app.scripts.catalog_seed import CATEGORIES_SEED, SKUS_SEED, SUPPLIERS_SEED
 from app.scripts.seed_users import seed_demo_users
 from app.services.channels import seed_default_channels
 from app.services.execution import enqueue_approved_recommendation_sync
@@ -49,816 +60,38 @@ from app.services.pricing import (
     submit_recommendation_for_approval,
 )
 
-CATEGORIES_SEED: tuple[tuple[str, str, str], ...] = (
-    ("MOUSE", "Chuột máy tính", "Chuột văn phòng, silent và gaming không dây"),
-    ("KEYBOARD", "Bàn phím", "Bàn phím cơ, văn phòng và combo bàn phím chuột"),
-    ("AUDIO", "Tai nghe & Loa", "Tai nghe chống ồn, true wireless và loa Bluetooth"),
-    ("POWER", "Sạc & Pin dự phòng", "Củ sạc GaN, pin sạc dự phòng và hub chuyển đổi"),
-    ("STORAGE_NET", "Lưu trữ & Mạng", "SSD, thẻ nhớ, USB và thiết bị mạng Wi-Fi"),
-    ("SMART_SW", "Phụ kiện & Phần mềm", "Phần mềm bản quyền, camera và thiết bị thông minh"),
-)
-
-SUPPLIERS_SEED: tuple[tuple[str, str, str, str, str, int], ...] = (
-    ("DGW", "Digiworld ICT", "Nguyễn Minh Quân", "sales@dgw.demo", "02838221001", 2),
-    ("SYNNEX", "Synnex FPT Distribution", "Trần Bảo Ngọc", "b2b@synnex.demo", "02437681002", 3),
-    ("VIETTEL", "Viettel Distribution", "Lê Hoàng Nam", "dist@viettel.demo", "02462661003", 3),
-    ("ANKER_VN", "Anker Vietnam Official", "Phạm Gia Huy", "partner@anker.demo", "02839101004", 2),
-    ("SPC", "SPC Tech & Accessories", "Vũ Thảo Vy", "order@spctech.demo", "02838441005", 4),
-)
-
-# (sku, name, brand, model_code, category_code, supplier_code, price, cost_ratio, on_hand, reorder)
-SKUS_SEED: tuple[tuple[str, str, str, str, str, str, int, float, int, int], ...] = (
-    # --- Chuột máy tính (14) ---
-    (
-        "LOGI-M185",
-        "Chuột không dây Logitech M185 Wireless",
-        "Logitech",
-        "M185",
-        "MOUSE",
-        "DGW",
-        285000,
-        0.67,
-        85,
-        20,
-    ),
-    (
-        "LOGI-M196",
-        "Chuột Bluetooth Logitech M196 Đen",
-        "Logitech",
-        "M196",
-        "MOUSE",
-        "DGW",
-        279000,
-        0.68,
-        42,
-        15,
-    ),
-    (
-        "LOGI-M220",
-        "Chuột không dây silent Logitech M220",
-        "Logitech",
-        "M220",
-        "MOUSE",
-        "DGW",
-        329000,
-        0.66,
-        95,
-        20,
-    ),
-    (
-        "LOGI-M240",
-        "Chuột Bluetooth Logitech M240 Silent",
-        "Logitech",
-        "M240",
-        "MOUSE",
-        "DGW",
-        409000,
-        0.68,
-        64,
-        15,
-    ),
-    (
-        "LOGI-M331",
-        "Chuột không dây Logitech M331 Silent Plus",
-        "Logitech",
-        "M331",
-        "MOUSE",
-        "DGW",
-        350000,
-        0.67,
-        12,
-        18,
-    ),
-    (
-        "LOGI-M650",
-        "Chuột Bluetooth Logitech Signature M650",
-        "Logitech",
-        "M650",
-        "MOUSE",
-        "DGW",
-        645000,
-        0.70,
-        38,
-        12,
-    ),
-    (
-        "LOGI-G102",
-        "Chuột Gaming Logitech G102 Lightsync RGB",
-        "Logitech",
-        "G102",
-        "MOUSE",
-        "DGW",
-        429000,
-        0.69,
-        110,
-        25,
-    ),
-    (
-        "LOGI-G304",
-        "Chuột Gaming không dây Logitech G304",
-        "Logitech",
-        "G304",
-        "MOUSE",
-        "DGW",
-        790000,
-        0.72,
-        54,
-        15,
-    ),
-    (
-        "LOGI-G502H",
-        "Chuột Gaming Logitech G502 Hero High DPI",
-        "Logitech",
-        "G502",
-        "MOUSE",
-        "SYNNEX",
-        1090000,
-        0.73,
-        28,
-        10,
-    ),
-    (
-        "LOGI-MXA3S",
-        "Chuột Logitech MX Anywhere 3S Wireless",
-        "Logitech",
-        "MXA3S",
-        "MOUSE",
-        "SYNNEX",
-        1790000,
-        0.74,
-        19,
-        8,
-    ),
-    (
-        "LOGI-MXM3S",
-        "Chuột Logitech MX Master 3S Silent Đen",
-        "Logitech",
-        "MXM3S",
-        "MOUSE",
-        "SYNNEX",
-        2490000,
-        0.75,
-        16,
-        6,
-    ),
-    (
-        "ASUS-IMPACT3",
-        "Chuột gaming Asus ROG Strix Impact III WL",
-        "Asus",
-        "IMPACT3",
-        "MOUSE",
-        "SYNNEX",
-        1090000,
-        0.72,
-        22,
-        8,
-    ),
-    (
-        "RAZER-DA-ESS",
-        "Chuột Gaming Razer DeathAdder Essential",
-        "Razer",
-        "RZ-DA",
-        "MOUSE",
-        "SPC",
-        520000,
-        0.69,
-        9,
-        15,
-    ),
-    (
-        "RAZER-ORV2",
-        "Chuột Gaming không dây Razer Orochi V2",
-        "Razer",
-        "OROCHIV2",
-        "MOUSE",
-        "SPC",
-        1150000,
-        0.72,
-        140,
-        15,
-    ),
-    # --- Bàn phím & Combo (11) ---
-    (
-        "LOGI-G213",
-        "Bàn phím Gaming Logitech G213 Prodigy RGB",
-        "Logitech",
-        "G213",
-        "KEYBOARD",
-        "DGW",
-        1189000,
-        0.71,
-        44,
-        12,
-    ),
-    (
-        "LOGI-MK295",
-        "Combo bàn phím + chuột Logitech MK295 Silent",
-        "Logitech",
-        "MK295",
-        "KEYBOARD",
-        "DGW",
-        599000,
-        0.68,
-        70,
-        15,
-    ),
-    (
-        "LOGI-K380S",
-        "Bàn phím Bluetooth Logitech Pebble Keys 2 K380s",
-        "Logitech",
-        "K380S",
-        "KEYBOARD",
-        "DGW",
-        749000,
-        0.70,
-        52,
-        15,
-    ),
-    (
-        "LOGI-K580",
-        "Bàn phím không dây Logitech K580 Multi-Device",
-        "Logitech",
-        "K580",
-        "KEYBOARD",
-        "SYNNEX",
-        980000,
-        0.71,
-        24,
-        10,
-    ),
-    (
-        "LOGI-MXKEYS-S",
-        "Bàn phím Logitech MX Keys S Wireless",
-        "Logitech",
-        "MXKEYSS",
-        "KEYBOARD",
-        "SYNNEX",
-        2690000,
-        0.75,
-        8,
-        10,
-    ),
-    (
-        "KEYC-K2P",
-        "Bàn phím cơ không dây Keychron K2 Pro QMK",
-        "Keychron",
-        "K2PRO",
-        "KEYBOARD",
-        "SPC",
-        2290000,
-        0.74,
-        30,
-        8,
-    ),
-    (
-        "KEYC-K3V2",
-        "Bàn phím cơ mỏng nhẹ Keychron K3 V2 RGB",
-        "Keychron",
-        "K3V2",
-        "KEYBOARD",
-        "SPC",
-        1890000,
-        0.73,
-        25,
-        8,
-    ),
-    (
-        "KEYC-K8P",
-        "Bàn phím cơ TKL Keychron K8 Pro Hot-swap",
-        "Keychron",
-        "K8PRO",
-        "KEYBOARD",
-        "SPC",
-        2450000,
-        0.74,
-        18,
-        6,
-    ),
-    (
-        "AKKO-3087",
-        "Bàn phím cơ Akko 3087 RF Ocean Star",
-        "Akko",
-        "3087RF",
-        "KEYBOARD",
-        "SPC",
-        1290000,
-        0.70,
-        155,
-        15,
-    ),
-    (
-        "AKKO-5075B",
-        "Bàn phím cơ Akko 5075B Plus Black Cyan",
-        "Akko",
-        "5075B",
-        "KEYBOARD",
-        "SPC",
-        1790000,
-        0.72,
-        34,
-        10,
-    ),
-    (
-        "DAREU-EK87",
-        "Bàn phím cơ gaming DareU EK87S RGB",
-        "DareU",
-        "EK87S",
-        "KEYBOARD",
-        "SPC",
-        590000,
-        0.66,
-        90,
-        20,
-    ),
-    # --- Tai nghe & Loa (10) ---
-    (
-        "SONY-CH520",
-        "Tai nghe Bluetooth chụp tai Sony WH-CH520",
-        "Sony",
-        "WH-CH520",
-        "AUDIO",
-        "VIETTEL",
-        1190000,
-        0.73,
-        46,
-        12,
-    ),
-    (
-        "SONY-CH720N",
-        "Tai nghe chống ồn Sony WH-CH720N Wireless",
-        "Sony",
-        "WH-CH720N",
-        "AUDIO",
-        "VIETTEL",
-        2690000,
-        0.75,
-        22,
-        8,
-    ),
-    (
-        "SONY-XM5",
-        "Tai nghe chống ồn cao cấp Sony WH-1000XM5",
-        "Sony",
-        "WH-1000XM5",
-        "AUDIO",
-        "VIETTEL",
-        6890000,
-        0.77,
-        14,
-        5,
-    ),
-    (
-        "SONY-WFC500",
-        "Tai nghe True Wireless Sony WF-C500",
-        "Sony",
-        "WF-C500",
-        "AUDIO",
-        "VIETTEL",
-        1490000,
-        0.72,
-        31,
-        10,
-    ),
-    (
-        "JBL-T520BT",
-        "Tai nghe không dây JBL Tune 520BT",
-        "JBL",
-        "T520BT",
-        "AUDIO",
-        "VIETTEL",
-        1090000,
-        0.71,
-        6,
-        12,
-    ),
-    (
-        "JBL-GO4",
-        "Loa Bluetooth di động JBL Go 4 Chống nước",
-        "JBL",
-        "GO4",
-        "AUDIO",
-        "VIETTEL",
-        990000,
-        0.70,
-        74,
-        18,
-    ),
-    (
-        "JBL-FLIP6",
-        "Loa Bluetooth JBL Flip 6 Chính hãng",
-        "JBL",
-        "FLIP6",
-        "AUDIO",
-        "VIETTEL",
-        2690000,
-        0.74,
-        29,
-        10,
-    ),
-    (
-        "MAR-EMB2",
-        "Loa Bluetooth Marshall Emberton II",
-        "Marshall",
-        "EMBERTON2",
-        "AUDIO",
-        "SYNNEX",
-        3990000,
-        0.76,
-        17,
-        6,
-    ),
-    (
-        "ANK-R50I",
-        "Tai nghe Soundcore by Anker R50i TWS",
-        "Anker",
-        "R50I",
-        "AUDIO",
-        "ANKER_VN",
-        390000,
-        0.65,
-        165,
-        25,
-    ),
-    (
-        "ANK-LIB4NC",
-        "Tai nghe chống ồn Soundcore Liberty 4 NC",
-        "Anker",
-        "LIB4NC",
-        "AUDIO",
-        "ANKER_VN",
-        1790000,
-        0.71,
-        27,
-        10,
-    ),
-    # --- Sạc & Nguồn (11) ---
-    (
-        "ANKER-ZOLO-25K",
-        "Pin sạc dự phòng Anker Zolo 25000mAh 165W",
-        "Anker",
-        "ZOLO25K",
-        "POWER",
-        "ANKER_VN",
-        2138000,
-        0.72,
-        33,
-        10,
-    ),
-    (
-        "ANKER-ZOLO-10K",
-        "Pin sạc dự phòng Anker Zolo 10000mAh 30W",
-        "Anker",
-        "ZOLO10K",
-        "POWER",
-        "ANKER_VN",
-        650000,
-        0.67,
-        88,
-        20,
-    ),
-    (
-        "ANKER-312-20W",
-        "Củ sạc nhanh Anker 312 Charger 20W USB-C",
-        "Anker",
-        "A2671",
-        "POWER",
-        "ANKER_VN",
-        239000,
-        0.64,
-        180,
-        30,
-    ),
-    (
-        "ANKER-NANO-65W",
-        "Củ sạc nhanh Anker Nano II 65W 3 cổng GaN",
-        "Anker",
-        "A2667",
-        "POWER",
-        "ANKER_VN",
-        890000,
-        0.69,
-        48,
-        12,
-    ),
-    (
-        "ANKER-PRIME-67W",
-        "Củ sạc Anker Prime 67W GaN 3 cổng",
-        "Anker",
-        "A2669",
-        "POWER",
-        "ANKER_VN",
-        1190000,
-        0.71,
-        7,
-        12,
-    ),
-    (
-        "ANKER-C2C-100W",
-        "Cáp sạc nhanh Anker PowerLine III USB-C 100W",
-        "Anker",
-        "A8856",
-        "POWER",
-        "ANKER_VN",
-        290000,
-        0.62,
-        130,
-        25,
-    ),
-    (
-        "UGR-GAN-65W",
-        "Củ sạc nhanh Ugreen Nexode 65W 3 cổng GaN",
-        "Ugreen",
-        "CD244",
-        "POWER",
-        "SPC",
-        649000,
-        0.67,
-        62,
-        15,
-    ),
-    (
-        "UGR-GAN-100W",
-        "Củ sạc nhanh Ugreen Nexode 100W 4 cổng GaN",
-        "Ugreen",
-        "CD226",
-        "POWER",
-        "SPC",
-        990000,
-        0.69,
-        36,
-        10,
-    ),
-    (
-        "UGR-HUB-6IN1",
-        "Hub chuyển đổi Ugreen USB-C 6-in-1 HDMI 4K",
-        "Ugreen",
-        "CM511",
-        "POWER",
-        "SPC",
-        590000,
-        0.66,
-        51,
-        12,
-    ),
-    (
-        "BASEUS-BIPOW-20K",
-        "Pin dự phòng Baseus Bipow 20000mAh 20W",
-        "Baseus",
-        "BIPOW20K",
-        "POWER",
-        "SPC",
-        469000,
-        0.65,
-        190,
-        25,
-    ),
-    (
-        "BASEUS-GAN5-65W",
-        "Củ sạc nhanh Baseus GaN5 Pro 65W 3 cổng",
-        "Baseus",
-        "GAN5P65",
-        "POWER",
-        "SPC",
-        549000,
-        0.66,
-        58,
-        15,
-    ),
-    # --- Lưu trữ & Mạng (11) ---
-    (
-        "SAMS-T7-1TB",
-        "Ổ cứng di động SSD Samsung T7 Shield 1TB",
-        "Samsung",
-        "MU-PE1T0S",
-        "STORAGE_NET",
-        "SYNNEX",
-        2690000,
-        0.76,
-        26,
-        8,
-    ),
-    (
-        "SAMS-990P-1TB",
-        "Ổ cứng SSD NVMe Samsung 990 Pro 1TB PCIe 4.0",
-        "Samsung",
-        "MZ-V9P1T0",
-        "STORAGE_NET",
-        "SYNNEX",
-        2890000,
-        0.77,
-        19,
-        6,
-    ),
-    (
-        "SAMS-EVO-128",
-        "Thẻ nhớ MicroSD Samsung EVO Plus 128GB",
-        "Samsung",
-        "MB-MC128",
-        "STORAGE_NET",
-        "DGW",
-        299000,
-        0.65,
-        92,
-        20,
-    ),
-    (
-        "SAND-DUAL-64",
-        "USB SanDisk Ultra Dual Drive Luxe 64GB USB-C",
-        "SanDisk",
-        "SDDDC4-64G",
-        "STORAGE_NET",
-        "DGW",
-        215000,
-        0.64,
-        115,
-        25,
-    ),
-    (
-        "SAND-DUAL-128",
-        "USB SanDisk Ultra Dual Drive Luxe 128GB USB-C",
-        "SanDisk",
-        "SDDDC4-128G",
-        "STORAGE_NET",
-        "DGW",
-        345000,
-        0.66,
-        84,
-        20,
-    ),
-    (
-        "SAND-EXT-1TB",
-        "Ổ cứng SSD di động SanDisk Extreme 1TB V2",
-        "SanDisk",
-        "SDSSDE61-1T",
-        "STORAGE_NET",
-        "SYNNEX",
-        2490000,
-        0.75,
-        11,
-        12,
-    ),
-    (
-        "KING-NV2-500",
-        "Ổ cứng SSD Kingston NV2 500GB PCIe 4.0 NVMe",
-        "Kingston",
-        "SNV2S/500G",
-        "STORAGE_NET",
-        "DGW",
-        940000,
-        0.73,
-        45,
-        12,
-    ),
-    (
-        "TPLINK-AX23",
-        "Router Wi-Fi 6 TP-Link Archer AX23 Băng tần kép",
-        "TP-Link",
-        "AX23",
-        "STORAGE_NET",
-        "VIETTEL",
-        1090000,
-        0.71,
-        37,
-        10,
-    ),
-    (
-        "TPLINK-AX53",
-        "Router Wi-Fi 6 TP-Link Archer AX53 AX3000",
-        "TP-Link",
-        "AX53",
-        "STORAGE_NET",
-        "VIETTEL",
-        1490000,
-        0.73,
-        21,
-        8,
-    ),
-    (
-        "TPLINK-RE305",
-        "Bộ mở rộng sóng Wi-Fi TP-Link RE305 AC1200",
-        "TP-Link",
-        "RE305",
-        "STORAGE_NET",
-        "VIETTEL",
-        560000,
-        0.68,
-        8,
-        12,
-    ),
-    (
-        "XIAOMI-AX3000T",
-        "Router Wi-Fi 6 Xiaomi AX3000T Mesh Gigabit",
-        "Xiaomi",
-        "AX3000T",
-        "STORAGE_NET",
-        "DGW",
-        950000,
-        0.70,
-        49,
-        12,
-    ),
-    # --- Phụ kiện & Phần mềm (8) ---
-    (
-        "KASP-PLUS-1D",
-        "Phần mềm diệt virus Kaspersky Plus 1 Thiết bị 1 Năm",
-        "Kaspersky",
-        "KASP-PLUS",
-        "SMART_SW",
-        "SYNNEX",
-        290000,
-        0.58,
-        150,
-        25,
-    ),
-    (
-        "KASP-STD-1D",
-        "Phần mềm diệt virus Kaspersky Standard 1 Thiết bị 1 Năm",
-        "Kaspersky",
-        "KASP-STD",
-        "SMART_SW",
-        "SYNNEX",
-        195000,
-        0.56,
-        210,
-        30,
-    ),
-    (
-        "MS-365-PERS",
-        "Bản quyền Microsoft 365 Personal 1 Năm chính hãng",
-        "Microsoft",
-        "M365-PER",
-        "SMART_SW",
-        "SYNNEX",
-        1290000,
-        0.74,
-        41,
-        10,
-    ),
-    (
-        "TPLINK-C210",
-        "Camera Wi-Fi an ninh TP-Link Tapo C210 3MP 360",
-        "TP-Link",
-        "TAPO-C210",
-        "SMART_SW",
-        "VIETTEL",
-        549000,
-        0.67,
-        73,
-        15,
-    ),
-    (
-        "XIAOMI-CAM-C300",
-        "Camera thông minh Xiaomi Smart Camera C300 2K",
-        "Xiaomi",
-        "C300",
-        "SMART_SW",
-        "DGW",
-        690000,
-        0.68,
-        5,
-        12,
-    ),
-    (
-        "XIAOMI-BAND9",
-        "Vòng đeo tay thông minh Xiaomi Smart Band 9",
-        "Xiaomi",
-        "BAND9",
-        "SMART_SW",
-        "DGW",
-        890000,
-        0.72,
-        66,
-        15,
-    ),
-    (
-        "LOGI-C270",
-        "Webcam HD Logitech C270 Micro lọc ồn",
-        "Logitech",
-        "C270",
-        "SMART_SW",
-        "DGW",
-        499000,
-        0.68,
-        43,
-        12,
-    ),
-    (
-        "BASEUS-STAND",
-        "Giá đỡ laptop nhôm gấp gọn Baseus Ultra Stable",
-        "Baseus",
-        "BS-STAND",
-        "SMART_SW",
-        "SPC",
-        349000,
-        0.61,
-        175,
-        20,
-    ),
-)
+DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+REAL_MARKET_PATH = DATA_DIR / "real_market_crawl.json.gz"
+REAL_UCI_SALES_PATH = DATA_DIR / "real_uci_sales.csv.gz"
 
 
 def _round_1k(value: float) -> Decimal:
-    return Decimal(str(round(value / 1000.0) * 1000)).quantize(Decimal("0.01"))
+    return Decimal(str(max(10000, round(value / 1000.0) * 1000))).quantize(Decimal("0.01"))
+
+
+def _load_real_market_bundle() -> dict[str, Any]:
+    if not REAL_MARKET_PATH.exists():
+        raise FileNotFoundError(
+            f"Thiếu dữ liệu thị trường thật tại {REAL_MARKET_PATH}. "
+            "Chạy `python -m app.scripts.crawl_real_market_data` trước."
+        )
+    with gzip.open(REAL_MARKET_PATH, "rb") as fh:
+        return json.loads(fh.read().decode("utf-8"))
+
+
+def _sku_market_anchor_prices(bundle: dict[str, Any]) -> dict[str, int]:
+    """Compute real median market price per SKU from crawled AUTO_MATCHED listings."""
+    buckets: dict[str, list[int]] = {}
+    for item in bundle.get("items", []):
+        sku = item.get("sku_code")
+        eff = item.get("effective_price")
+        if sku and eff and not item.get("is_outlier"):
+            buckets.setdefault(sku, []).append(int(eff))
+    return {
+        sku: int(round(statistics.median(prices) / 1000.0) * 1000)
+        for sku, prices in buckets.items()
+        if prices
+    }
 
 
 def _seed_categories_and_suppliers(db: Session) -> tuple[dict[str, Category], dict[str, Supplier]]:
@@ -897,6 +130,7 @@ def _seed_products_and_channels(
     db: Session,
     cat_map: dict[str, Category],
     sup_map: dict[str, Supplier],
+    market_anchors: dict[str, int],
 ) -> tuple[dict[str, Product], dict[str, SalesChannel], int]:
     channels = {ch.code: ch for ch in db.scalars(select(SalesChannel)).all()}
     target_channel_codes = ("SHOPEE", "LAZADA", "TIKTOK_SHOP")
@@ -913,11 +147,12 @@ def _seed_products_and_channels(
         model,
         cat_code,
         sup_code,
-        price_int,
+        ref_price_int,
         cost_ratio,
         on_hand,
         reorder,
     ) in SKUS_SEED:
+        price_int = market_anchors.get(sku, ref_price_int)
         cat = cat_map[cat_code]
         sup = sup_map[sup_code]
         product = db.scalar(select(Product).where(Product.sku_code == sku))
@@ -1004,390 +239,159 @@ def _seed_products_and_channels(
     return prod_map, channels, created_products
 
 
-def _parse_ddmmyyyy(label: str) -> date | None:
-    try:
-        day_s, mon_s, yr_s = label.strip().split("/")
-        return date(int(yr_s), int(mon_s), int(day_s))
-    except Exception:
-        return None
-
-
-def _upsert_competitor_listing(
+def _seed_real_market_data(
     db: Session,
-    *,
-    product: Product | None,
-    sku_code: str | None,
-    product_name: str,
-    competitor_name: str,
-    marketplace_code: str,
-    source_type: str,
-    source_name: str,
-    source_url: str | None,
-    external_item_id: str,
-    raw_title: str,
-    extracted_model_code: str | None,
-    listed_price: Decimal,
-    effective_price: Decimal | None,
-    sold_count: int | None,
-    rating: Decimal | None,
-    confidence: Decimal,
-    match_status: str,
-    verdict: str | None,
-    fake_sale_warning: bool,
-    is_outlier: bool,
-    observed_at: datetime,
-    history_points: list[tuple[date, Decimal]],
-) -> None:
-    listing = db.scalar(
-        select(CompetitorPrice).where(
-            CompetitorPrice.marketplace_code == marketplace_code,
-            CompetitorPrice.external_item_id == external_item_id,
+    bundle: dict[str, Any],
+    prod_map: dict[str, Product],
+) -> tuple[int, int]:
+    """Bulk-load real crawled competitor prices & historical curves idempotently."""
+    existing_count = int(db.scalar(select(func.count()).select_from(CompetitorPrice)) or 0)
+    if existing_count > 0:
+        return 0, 0
+
+    now = utc_now()
+    fresh_obs = now - timedelta(hours=2)
+    listing_rows: list[dict[str, Any]] = []
+    history_rows: list[dict[str, Any]] = []
+
+    for item in bundle.get("items", []):
+        sku_code = item.get("sku_code")
+        prod = prod_map.get(sku_code) if sku_code else None
+        comp_id = uuid.uuid4()
+        listed = Decimal(str(item["listed_price"])).quantize(Decimal("0.01"))
+        effective = Decimal(str(item["effective_price"])).quantize(Decimal("0.01"))
+        rating_val = item.get("rating")
+        rating = (
+            min(Decimal("5.00"), Decimal(str(rating_val)).quantize(Decimal("0.01")))
+            if rating_val is not None
+            else None
         )
-    )
-    if listing is None:
-        listing = CompetitorPrice(
-            product_id=product.id if product is not None else None,
-            sku_code=sku_code,
-            product_name=product_name,
-            competitor_name=competitor_name,
-            marketplace_code=marketplace_code,
-            source_type=source_type,
-            source_name=source_name,
-            source_url=source_url,
-            external_item_id=external_item_id,
-            raw_title=raw_title[:500],
-            extracted_model_code=extracted_model_code,
-            listed_price=listed_price,
-            effective_price=effective_price,
-            sold_count=sold_count,
-            rating=rating,
-            confidence=confidence,
-            match_status=match_status,
-            verdict=verdict,
-            fake_sale_warning=fake_sale_warning,
-            is_outlier=is_outlier,
-            observed_at=observed_at,
-        )
-        db.add(listing)
-        db.flush()
+        conf = Decimal(str(item.get("confidence", 0.90))).quantize(Decimal("0.01"))
+        prod_name = prod.name if prod is not None else str(item["raw_title"])[:255]
 
-    dedup_history = {rec_date: rec_price for rec_date, rec_price in history_points}
-    for rec_date, rec_price in dedup_history.items():
-        exists_hist = db.scalar(
-            select(CompetitorPriceHistory).where(
-                CompetitorPriceHistory.competitor_price_id == listing.id,
-                CompetitorPriceHistory.recorded_date == rec_date,
-            )
-        )
-        if exists_hist is None:
-            db.add(
-                CompetitorPriceHistory(
-                    competitor_price_id=listing.id,
-                    recorded_date=rec_date,
-                    price=rec_price,
-                )
-            )
-
-
-def _seed_verified_crawler_snapshot(db: Session, prod_map: dict[str, Product]) -> None:
-    sample_path = (
-        Path(__file__).resolve().parents[1] / "crawler" / "samples" / "verified_crawl_output.json"
-    )
-    if not sample_path.exists():
-        return
-
-    payload: dict[str, Any] = json.loads(sample_path.read_text(encoding="utf-8"))
-    observed_now = utc_now() - timedelta(hours=2)
-
-    lazada_sku_map = {
-        "2174655511": "LOGI-M185",
-        "683118869": "LOGI-M331",
-        "1249690979": "LOGI-G213",
-    }
-    for item in payload.get("lazada_direct_pdp", []):
-        ext_id = str(item["item_id"])
-        sku = lazada_sku_map.get(ext_id)
-        prod = prod_map.get(sku or "")
-        if prod is None:
-            continue
-        price = Decimal(str(item["price_vnd"])).quantize(Decimal("0.01"))
-        _upsert_competitor_listing(
-            db,
-            product=prod,
-            sku_code=prod.sku_code,
-            product_name=prod.name,
-            competitor_name=f"Lazada Seller {item.get('seller_id', '')}".strip(),
-            marketplace_code="LAZADA",
-            source_type="PUBLIC_PAGE",
-            source_name="lazada_direct_pdp",
-            source_url=item.get("url"),
-            external_item_id=ext_id,
-            raw_title=str(item["name"]),
-            extracted_model_code=prod.model_code,
-            listed_price=price,
-            effective_price=price,
-            sold_count=None,
-            rating=None,
-            confidence=Decimal("0.98"),
-            match_status="AUTO_MATCHED",
-            verdict="Verified Lazada Direct PDP",
-            fake_sale_warning=False,
-            is_outlier=False,
-            observed_at=observed_now,
-            history_points=[(observed_now.date(), price)],
+        listing_rows.append(
+            {
+                "id": comp_id,
+                "product_id": prod.id if prod is not None else None,
+                "sku_code": prod.sku_code if prod is not None else None,
+                "product_name": prod_name,
+                "competitor_name": str(item["competitor_name"])[:150],
+                "marketplace_code": str(item["marketplace_code"])[:32],
+                "source_type": str(item["source_type"])[:24],
+                "source_name": str(item["source_name"])[:150],
+                "source_url": (str(item["source_url"])[:500] if item.get("source_url") else None),
+                "external_item_id": str(item["external_item_id"])[:120],
+                "raw_title": str(item["raw_title"])[:500],
+                "extracted_model_code": item.get("extracted_model_code"),
+                "listed_price": listed,
+                "effective_price": effective,
+                "sold_count": item.get("sold_count"),
+                "rating": rating,
+                "confidence": conf,
+                "match_status": str(item.get("match_status", "NEEDS_REVIEW")),
+                "verdict": item.get("verdict"),
+                "fake_sale_warning": bool(item.get("fake_sale_warning", False)),
+                "is_outlier": bool(item.get("is_outlier", False)),
+                "observed_at": fresh_obs,
+                "created_at": now,
+            }
         )
 
-    shopee_sku_map = {
-        "22369788114": ("LOGI-M240", "Logitech Official Shop"),
-        "51751460392": ("LOGI-M220", "Phụ Kiện Số Mall VN"),
-    }
-    for item in payload.get("shopee_via_history_apis", []):
-        ext_id = str(item["item_id"])
-        sku, comp_name = shopee_sku_map.get(ext_id, (None, "Shopee Seller"))
-        prod = prod_map.get(sku or "")
-        if prod is None:
-            continue
-        price = Decimal(str(item["price_vnd"])).quantize(Decimal("0.01"))
-        orig = item.get("original_price_vnd")
-        orig_dec = Decimal(str(orig)).quantize(Decimal("0.01")) if orig else price
-        statis = item.get("statis_90d") or {}
-        fake_warn = orig_dec > price * Decimal("1.9") or bool(statis.get("fake"))
-        hist_pts: list[tuple[date, Decimal]] = []
-        for row in item.get("history_sample_first_3", []) + item.get("history_sample_last_3", []):
-            dt_str = str(row.get("date", ""))[:10]
-            if len(dt_str) == 10:
-                hist_pts.append(
-                    (
-                        date.fromisoformat(dt_str),
-                        Decimal(str(row["price"])).quantize(Decimal("0.01")),
-                    )
-                )
-        _upsert_competitor_listing(
-            db,
-            product=prod,
-            sku_code=prod.sku_code,
-            product_name=prod.name,
-            competitor_name=comp_name,
-            marketplace_code="SHOPEE",
-            source_type="API",
-            source_name="lichsugia",
-            source_url=item.get("product_url"),
-            external_item_id=ext_id,
-            raw_title=str(item["name"]),
-            extracted_model_code=prod.model_code,
-            listed_price=orig_dec,
-            effective_price=price,
-            sold_count=item.get("sold"),
-            rating=Decimal(str(item["rating_avg"])).quantize(Decimal("0.01"))
-            if item.get("rating_avg") is not None
-            else None,
-            confidence=Decimal("0.96"),
-            match_status="AUTO_MATCHED",
-            verdict=statis.get("verdict") or "LichSuGia verified",
-            fake_sale_warning=fake_warn,
-            is_outlier=bool(prod.sku_code == "LOGI-M220"),
-            observed_at=observed_now,
-            history_points=hist_pts or [(observed_now.date(), price)],
-        )
-
-    for item in payload.get("tiki_open_api", []):
-        ext_id = f"tiki-{item['id']}"
-        prod = prod_map.get("LOGI-M185")
-        if prod is None:
-            continue
-        price = Decimal(str(item["price_vnd"])).quantize(Decimal("0.01"))
-        orig = Decimal(str(item.get("original_price_vnd") or item["price_vnd"])).quantize(
-            Decimal("0.01")
-        )
-        rating_val = item.get("rating_avg")
-        _upsert_competitor_listing(
-            db,
-            product=prod,
-            sku_code=prod.sku_code,
-            product_name=prod.name,
-            competitor_name="Tiki Trading & Official",
-            marketplace_code="TIKI",
-            source_type="API",
-            source_name="tiki_open_api",
-            source_url=f"https://tiki.vn/p{item['id']}.html",
-            external_item_id=ext_id,
-            raw_title=str(item["name"]),
-            extracted_model_code=prod.model_code,
-            listed_price=orig,
-            effective_price=price,
-            sold_count=item.get("sold"),
-            rating=Decimal(str(rating_val)).quantize(Decimal("0.01")) if rating_val else None,
-            confidence=Decimal("0.93"),
-            match_status="AUTO_MATCHED",
-            verdict="Tiki API v2 verified",
-            fake_sale_warning=False,
-            is_outlier=False,
-            observed_at=observed_now,
-            history_points=[(observed_now.date(), price)],
-        )
-
-    giarevn = payload.get("giarevn_chart_sample")
-    if giarevn and prod_map.get("LOGI-M220") is not None:
-        m220 = prod_map["LOGI-M220"]
-        pts: list[tuple[date, Decimal]] = []
-        for lbl, val in zip(giarevn.get("labels", []), giarevn.get("prices", []), strict=False):
-            parsed = _parse_ddmmyyyy(lbl)
-            if parsed is not None:
-                pts.append((parsed, Decimal(str(val)).quantize(Decimal("0.01"))))
-        if pts:
-            latest_price = pts[-1][1]
-            _upsert_competitor_listing(
-                db,
-                product=m220,
-                sku_code=m220.sku_code,
-                product_name=m220.name,
-                competitor_name="Logitech Official Shop",
-                marketplace_code="SHOPEE",
-                source_type="API",
-                source_name="giarevn",
-                source_url=giarevn.get("target_url"),
-                external_item_id="giarevn-1592328943",
-                raw_title="Chuột không dây Logitech M220 Silent",
-                extracted_model_code="M220",
-                listed_price=Decimal("450000.00"),
-                effective_price=latest_price,
-                sold_count=70000,
-                rating=Decimal("4.95"),
-                confidence=Decimal("0.99"),
-                match_status="AUTO_MATCHED",
-                verdict="GiaReVN 3-point verified",
-                fake_sale_warning=False,
-                is_outlier=False,
-                observed_at=observed_now,
-                history_points=pts,
-            )
-
-
-def _seed_market_coverage_for_all_skus(db: Session, prod_map: dict[str, Product]) -> None:
-    """Ensure every SKU has fresh multi-marketplace signals and 30-day competitor history."""
-    today = utc_now().date()
-    observed_fresh = utc_now() - timedelta(hours=3)
-    sources = (
-        ("SHOPEE", "LichSuGia Tech Mall", "lichsugia", "API", 0.98),
-        ("LAZADA", "Lazada Official Flagship", "lazada_direct_pdp", "PUBLIC_PAGE", 1.02),
-    )
-
-    for idx, (sku, prod) in enumerate(prod_map.items()):
-        base_price = float(prod.current_price)
-        for mp_idx, (mp_code, comp_name, src_name, src_type, mp_factor) in enumerate(sources):
-            ext_id = f"seed-{mp_code.lower()}-{sku.lower()}"
-            existing = db.scalar(
-                select(CompetitorPrice).where(
-                    CompetitorPrice.marketplace_code == mp_code,
-                    CompetitorPrice.external_item_id == ext_id,
-                )
-            )
-            if existing is not None:
+        seen_dates: set[date] = set()
+        for pt in item.get("history", []):
+            dt_str = str(pt.get("date") or "")[:10]
+            if len(dt_str) != 10:
                 continue
-
-            # Deterministic +/- 5% spread so Dashboard price-position chart has 3 buckets
-            spread = ((idx % 5) - 2) * 0.025
-            eff_price = _round_1k(base_price * mp_factor * (1.0 + spread))
-            is_fake = (idx % 17 == 0) and mp_idx == 0
-            listed = _round_1k(float(eff_price) * (2.15 if is_fake else 1.15))
-            needs_review = (idx % 21 == 0) and mp_idx == 1
-            hist_pts = [
-                (
-                    today - timedelta(days=offset),
-                    _round_1k(float(eff_price) * (1.0 + 0.02 * math.sin((idx + offset) / 4.0))),
-                )
-                for offset in range(29, -1, -3)
-            ]
-            hist_pts.append((today, eff_price))
-
-            _upsert_competitor_listing(
-                db,
-                product=None if needs_review else prod,
-                sku_code=None if needs_review else prod.sku_code,
-                product_name=prod.name
-                if not needs_review
-                else f"{prod.brand} {prod.model_code} Box",
-                competitor_name=comp_name,
-                marketplace_code=mp_code,
-                source_type=src_type,
-                source_name=src_name,
-                source_url=f"https://{mp_code.lower()}.vn/item/{ext_id}",
-                external_item_id=ext_id,
-                raw_title=f"[Chính hãng] {prod.name}",
-                extracted_model_code=prod.model_code,
-                listed_price=listed,
-                effective_price=eff_price,
-                sold_count=120 + (idx * 37) % 1500,
-                rating=Decimal("4.85"),
-                confidence=Decimal("0.74" if needs_review else "0.95"),
-                match_status="NEEDS_REVIEW" if needs_review else "AUTO_MATCHED",
-                verdict="Cảnh báo giảm giá ảo >50%" if is_fake else "Khớp mã model chuẩn",
-                fake_sale_warning=is_fake,
-                is_outlier=is_fake,
-                observed_at=observed_fresh,
-                history_points=hist_pts,
+            rec_date = date.fromisoformat(dt_str)
+            if rec_date in seen_dates:
+                continue
+            seen_dates.add(rec_date)
+            history_rows.append(
+                {
+                    "id": uuid.uuid4(),
+                    "competitor_price_id": comp_id,
+                    "recorded_date": rec_date,
+                    "price": Decimal(str(pt["price"])).quantize(Decimal("0.01")),
+                    "created_at": now,
+                }
             )
 
+    for idx in range(0, len(listing_rows), 500):
+        db.execute(insert(CompetitorPrice), listing_rows[idx : idx + 500])
+    for idx in range(0, len(history_rows), 1000):
+        db.execute(insert(CompetitorPriceHistory), history_rows[idx : idx + 1000])
+    db.commit()
+    return len(listing_rows), len(history_rows)
 
-def _seed_sales_records(
+
+def _seed_real_uci_sales(
     db: Session,
     prod_map: dict[str, Product],
     channels: dict[str, SalesChannel],
 ) -> int:
-    """Seed deterministic 30-day SalesRecord history across all 65 SKUs & 3 channels."""
+    """Bulk-load real cleaned UCI Online Retail transactions mapped to 65 SKUs."""
     existing_count = int(db.scalar(select(func.count()).select_from(SalesRecord)) or 0)
     if existing_count > 0:
         return 0
+    if not REAL_UCI_SALES_PATH.exists():
+        raise FileNotFoundError(
+            f"Thiếu dữ liệu UCI tại {REAL_UCI_SALES_PATH}. "
+            "Chạy `python -m app.scripts.etl_uci_sales` trước."
+        )
 
-    today = utc_now().date()
+    now = utc_now()
+    today = now.date()
     costs_by_prod = {
         c.product_id: Decimal(c.purchase_cost + c.inbound_cost + c.packaging_cost + c.other_cost)
         for c in db.scalars(select(CostComponent)).all()
     }
-    target_channels = [
-        channels[code] for code in ("SHOPEE", "LAZADA", "TIKTOK_SHOP") if code in channels
-    ]
-    rows: list[SalesRecord] = []
 
-    for sku_idx, prod in enumerate(prod_map.values()):
-        unit_cost = costs_by_prod.get(prod.id, Decimal(prod.current_price) * Decimal("0.70"))
-        base_price = float(prod.current_price)
-        base_qty = 4 + (sku_idx % 9)
-        for ch_idx, ch in enumerate(target_channels):
-            fee_rate = Decimal(ch.fee_rate)
-            # 12 chronological observations over the past 30 days per SKU-channel pair
-            for step in range(12):
-                days_ago = 28 - step * 2 - (sku_idx % 2)
-                order_dt = today - timedelta(days=max(0, days_ago))
-                # Price elasticity + weekend & mid-month promo spike (favors tree ML over linear)
-                discount = (
-                    0.08 if step in (3, 7, 10) else (0.04 if order_dt.weekday() >= 5 else 0.0)
-                )
-                unit_price = _round_1k(base_price * (1.0 + (ch_idx - 1) * 0.015 - discount))
-                weekend_boost = 1.45 if order_dt.weekday() >= 5 else 1.0
-                promo_boost = math.exp(3.2 * discount)
-                qty = max(1, round(base_qty * weekend_boost * promo_boost * (1.0 - 0.1 * ch_idx)))
-                gross_rev = (unit_price * qty).quantize(Decimal("0.01"))
-                fee_amt = (gross_rev * fee_rate).quantize(Decimal("0.01"))
-                cogs = (unit_cost * qty).quantize(Decimal("0.01"))
-                net_profit = (gross_rev - fee_amt - cogs).quantize(Decimal("0.01"))
-                rows.append(
-                    SalesRecord(
-                        product_id=prod.id,
-                        channel_id=ch.id,
-                        order_date=order_dt,
-                        quantity=qty,
-                        unit_price=unit_price,
-                        gross_revenue=gross_rev,
-                        unit_cost=unit_cost.quantize(Decimal("0.01")),
-                        channel_fee_amount=fee_amt,
-                        net_profit=net_profit,
-                    )
-                )
+    with gzip.open(REAL_UCI_SALES_PATH, "rb") as fh:
+        reader = csv.DictReader(io.StringIO(fh.read().decode("utf-8")))
+        sales_rows: list[dict[str, Any]] = []
+        for raw in reader:
+            prod = prod_map.get(raw["sku_code"])
+            channel = channels.get(raw["channel_code"])
+            if prod is None or channel is None:
+                continue
 
-    db.add_all(rows)
+            days_ago = int(raw["days_ago"])
+            qty = int(raw["quantity"])
+            ratio = float(raw["price_ratio"])
+            order_dt = today - timedelta(days=days_ago)
+
+            unit_cost = costs_by_prod.get(prod.id, Decimal(prod.current_price) * Decimal("0.70"))
+            unit_price = _round_1k(float(prod.current_price) * ratio)
+            # Keep demo historical selling price above cost unless already discounted tightly
+            floor_guard = (unit_cost * Decimal("1.08")).quantize(Decimal("0.01"))
+            if unit_price < floor_guard:
+                unit_price = _round_1k(float(floor_guard))
+
+            gross_rev = (unit_price * qty).quantize(Decimal("0.01"))
+            fee_amt = (gross_rev * Decimal(channel.fee_rate)).quantize(Decimal("0.01"))
+            cogs = (unit_cost * qty).quantize(Decimal("0.01"))
+            net_profit = (gross_rev - fee_amt - cogs).quantize(Decimal("0.01"))
+
+            sales_rows.append(
+                {
+                    "id": uuid.uuid4(),
+                    "product_id": prod.id,
+                    "channel_id": channel.id,
+                    "order_date": order_dt,
+                    "quantity": qty,
+                    "unit_price": unit_price,
+                    "gross_revenue": gross_rev,
+                    "unit_cost": unit_cost.quantize(Decimal("0.01")),
+                    "channel_fee_amount": fee_amt,
+                    "net_profit": net_profit,
+                    "created_at": now,
+                }
+            )
+
+    for idx in range(0, len(sales_rows), 2000):
+        db.execute(insert(SalesRecord), sales_rows[idx : idx + 2000])
     db.commit()
-    return len(rows)
+    return len(sales_rows)
 
 
 def _seed_pricing_workflow_and_ml(
@@ -1395,7 +399,7 @@ def _seed_pricing_workflow_and_ml(
     prod_map: dict[str, Product],
     channels: dict[str, SalesChannel],
 ) -> None:
-    """Seed pricing rules, ML ModelRun comparison, sample recommendations, and sync logs."""
+    """Seed pricing rules, ML ModelRun comparison on UCI sales, recommendations, and sync logs."""
     now = utc_now()
     starts = datetime.combine(now.date() - timedelta(days=7), time.min, tzinfo=now.tzinfo)
     ends = datetime.combine(now.date() + timedelta(days=60), time.max, tzinfo=now.tzinfo)
@@ -1412,7 +416,7 @@ def _seed_pricing_workflow_and_ml(
             "ACTIVE",
         ),
         (
-            "Cạnh tranh giá đối thủ Shopee & Lazada",
+            "Cạnh tranh giá đối thủ Shopee & Tiki",
             "COMPETITOR_MATCH",
             20,
             "Chuột & Bàn phím",
@@ -1524,11 +528,12 @@ def _seed_pricing_workflow_and_ml(
         current_user=actor_analyst,
     )
 
-    rec_ids = [r.id for r in run_res.results]
-    recs = [db.get(PriceRecommendation, rid) for rid in rec_ids]
-    recs = [r for r in recs if r is not None]
+    recs = [
+        r
+        for rid in [res.id for res in run_res.results]
+        if (r := db.get(PriceRecommendation, rid)) is not None
+    ]
 
-    # Diversify recommendation states + create simulator execution logs for UI & BI
     for idx, rec in enumerate(recs):
         if idx in (0, 1):
             decide_recommendation(
@@ -1574,7 +579,6 @@ def _seed_pricing_workflow_and_ml(
                 current_user=actor_manager,
             )
 
-    # Add 1 historical FAILED simulated execution so Retry button can be demoed immediately
     if (
         recs
         and db.scalar(
@@ -1606,14 +610,16 @@ def _seed_pricing_workflow_and_ml(
 
 
 def seed_all_demo_data(db: Session, default_password: str = "demo1234") -> dict[str, int]:
-    """Run complete idempotent demo seeding and return summary counts."""
+    """Run complete idempotent real-data seeding and return summary counts."""
+    bundle = _load_real_market_bundle()
+    anchors = _sku_market_anchor_prices(bundle)
+
     u_created, _ = seed_demo_users(db, default_password)
     c_created, _ = seed_default_channels(db)
     cat_map, sup_map = _seed_categories_and_suppliers(db)
-    prod_map, channels, p_created = _seed_products_and_channels(db, cat_map, sup_map)
-    _seed_verified_crawler_snapshot(db, prod_map)
-    _seed_market_coverage_for_all_skus(db, prod_map)
-    sales_created = _seed_sales_records(db, prod_map, channels)
+    prod_map, channels, p_created = _seed_products_and_channels(db, cat_map, sup_map, anchors)
+    comp_created, hist_created = _seed_real_market_data(db, bundle, prod_map)
+    sales_created = _seed_real_uci_sales(db, prod_map, channels)
     _seed_pricing_workflow_and_ml(db, prod_map, channels)
 
     return {
@@ -1621,17 +627,22 @@ def seed_all_demo_data(db: Session, default_password: str = "demo1234") -> dict[
         "channels_created": c_created,
         "products_created": p_created,
         "total_products": int(db.scalar(select(func.count()).select_from(Product)) or 0),
-        "sales_created": sales_created,
-        "total_sales": int(db.scalar(select(func.count()).select_from(SalesRecord)) or 0),
+        "competitor_prices_created": comp_created,
         "total_competitor_prices": int(
             db.scalar(select(func.count()).select_from(CompetitorPrice)) or 0
         ),
+        "history_created": hist_created,
+        "total_history": int(
+            db.scalar(select(func.count()).select_from(CompetitorPriceHistory)) or 0
+        ),
+        "sales_created": sales_created,
+        "total_sales": int(db.scalar(select(func.count()).select_from(SalesRecord)) or 0),
         "total_model_runs": int(db.scalar(select(func.count()).select_from(ModelRun)) or 0),
     }
 
 
 def main() -> int:
-    """CLI entry point for bootstrapping full demo database."""
+    """CLI entry point for bootstrapping full real-data database."""
     settings = get_settings()
     password = (settings.SEED_DEFAULT_PASSWORD or "").strip() or "demo1234"
     if settings.ENVIRONMENT == "production" and not (settings.SEED_DEFAULT_PASSWORD or "").strip():
@@ -1643,7 +654,7 @@ def main() -> int:
 
     with SessionLocal() as db:
         summary = seed_all_demo_data(db, password)
-    print(f"Seed demo data hoàn tất: {summary}")
+    print(f"Seed real data hoàn tất: {summary}")
     return 0
 
 
