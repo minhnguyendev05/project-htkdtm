@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -52,7 +52,7 @@ export function PricingRunPage() {
 
   const [selected, setSelected] = useState<string[]>([]);
   const [skuFilter, setSkuFilter] = useState('');
-  const [channelId, setChannelId] = useState('ch-shopee');
+  const [channelId, setChannelId] = useState('');
   const [objective, setObjective] =
     useState<'PROFIT' | 'COMPETITIVE' | 'CLEAR_STOCK'>('PROFIT');
   const [targetMargin, setTargetMargin] = useState('18');
@@ -66,12 +66,20 @@ export function PricingRunPage() {
   const [result, setResult] = useState<PricingRunResult | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!channelId && data?.channels?.length) {
+      const preferred =
+        data.channels.find((c) => c.code === 'SHOPEE') ?? data.channels[0];
+      if (preferred) setChannelId(preferred.id);
+    }
+  }, [channelId, data]);
+
   const channel = data?.channels.find((c) => c.id === channelId);
   const selectedKey = selected.join(',');
 
   const preview = useAsync(
     () =>
-      selected.length === 0
+      selected.length === 0 || !channelId
         ? Promise.resolve([])
         : getPricingPreview({ skuIds: selected, channelId }),
     [selectedKey, channelId],
@@ -96,6 +104,10 @@ export function PricingRunPage() {
   async function onRun() {
     setFormError(null);
     setResult(null);
+    if (!channelId) {
+      setFormError('Vui lòng chọn kênh bán.');
+      return;
+    }
     if (selected.length === 0) {
       setFormError('Chọn ít nhất một SKU để chạy định giá.');
       return;

@@ -23,7 +23,11 @@ import {
 } from '@/components/ui/primitives';
 import { Modal } from '@/components/ui/Modal';
 import { useAsync } from '@/hooks/useAsync';
-import { getRecommendation, updateRecommendationStatus } from '@/mocks/api';
+import {
+  getRecommendation,
+  syncApprovedRecommendation,
+  updateRecommendationStatus,
+} from '@/mocks/api';
 import { useAuth } from '@/auth/AuthContext';
 import { dateTime, money, percent, signedPercent } from '@/lib/format';
 import { dataQuality, recommendationStatus } from '@/lib/status';
@@ -73,6 +77,7 @@ export function RecommendationDetailPage() {
   const expired = data.expiresAt ? new Date(data.expiresAt).getTime() < Date.now() : false;
   const canApprove = has('pricing.approve') && data.status === 'PENDING_APPROVAL' && !expired;
   const canSubmit = has('pricing.run') && data.status === 'DRAFT';
+  const canSync = has('pricing.approve') && data.status === 'APPROVED';
   const canSimulate = has('pricing.run');
 
   async function run(action: () => Promise<void>, successText: string) {
@@ -304,6 +309,24 @@ export function RecommendationDetailPage() {
                   </Button>
                 </>
               ) : null}
+              {canSync ? (
+                <Button
+                  variant="primary"
+                  className="w-full"
+                  disabled={busy}
+                  onClick={() =>
+                    run(
+                      async () => {
+                        await syncApprovedRecommendation(data.id);
+                      },
+                      'Đã đẩy đồng bộ giá qua Marketplace Simulator và ghi nhật ký thực thi.',
+                    )
+                  }
+                >
+                  <PlayCircle className="size-4" aria-hidden="true" />
+                  Đồng bộ giá (Simulator)
+                </Button>
+              ) : null}
               {canSimulate ? (
                 <Button
                   variant="secondary"
@@ -312,14 +335,14 @@ export function RecommendationDetailPage() {
                   onClick={() =>
                     run(async () => {
                       await new Promise((resolve) => setTimeout(resolve, 300));
-                    }, 'Đã chạy mô phỏng (SIMULATED). Không gọi sàn, không thay đổi giá thật.')
+                    }, 'Đã kiểm tra mô phỏng (SIMULATED). Không gọi sàn, không thay đổi giá thật.')
                   }
                 >
                   <PlayCircle className="size-4" aria-hidden="true" />
                   Chạy mô phỏng
                 </Button>
               ) : null}
-              {!canSubmit && !canApprove && !canSimulate ? (
+              {!canSubmit && !canApprove && !canSync && !canSimulate ? (
                 <p className="text-xs text-muted">Không có hành động khả dụng cho vai trò hiện tại.</p>
               ) : null}
               {expired ? (
@@ -356,6 +379,7 @@ export function RecommendationDetailPage() {
                     updateRecommendationStatus(
                       data.id,
                       dialog === 'reject' ? 'REJECTED' : 'APPROVED',
+                      reason || undefined,
                     ),
                   dialog === 'reject'
                     ? 'Đã từ chối đề xuất (DEMO).'
