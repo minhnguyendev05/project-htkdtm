@@ -47,18 +47,16 @@
     if (typeof raw === "number") {
       if (!Number.isFinite(raw)) return null;
       const rounded = Math.round(raw);
-      return rounded >= 1000 ? rounded : null;
+      return rounded >= 1000 && rounded <= 500_000_000 ? rounded : null;
     }
     const text = String(raw).trim();
     if (!text) return null;
 
-    // Handle pure numeric strings (e.g. "245000" or "245000.00")
-    if (/^\d+(?:\.0+)?$/.test(text)) {
+    if (/^\d+(?:\.\d+)?$/.test(text)) {
       const val = Math.round(Number(text));
-      return val >= 1000 ? val : null;
+      return val >= 1000 && val <= 500_000_000 ? val : null;
     }
 
-    // Match the first Vietnamese currency number in ranges like "₫329.000 - ₫450.000"
     const groupedMatch = text.match(/(\d{1,3}(?:[.,]\d{3})+|\d{4,9})/);
     if (!groupedMatch) return null;
     const digits = groupedMatch[1].replace(/[.,]/g, "");
@@ -67,6 +65,22 @@
       return null;
     }
     return parsed;
+  }
+
+  function parseShopeeApiPrice(raw) {
+    if (raw == null) return null;
+    const num = typeof raw === "number" ? raw : Number(raw);
+    if (Number.isFinite(num) && num > 0) {
+      if (num > 500_000_000) {
+        const scaled = Math.round(num / 100_000);
+        return scaled >= 1000 && scaled <= 500_000_000 ? scaled : null;
+      }
+      if (num >= 1000) {
+        return Math.round(num);
+      }
+      return null;
+    }
+    return parseVndPrice(raw);
   }
 
   function parseSoldCount(raw) {
@@ -78,8 +92,8 @@
     const text = String(raw).trim().toLowerCase();
     if (!text) return undefined;
 
-    // Check scaled suffixes first ("1,2k", "10.4k+", "2tr", "1.5m")
-    const scaled = text.match(/(\d+(?:[.,]\d+)?)\s*(k|tr|m|trieu)\b/i);
+    // Scaled suffixes: "Đã bán 1,2k+", "1,2k+ đã bán", "1.5k sold", "2tr"
+    const scaled = text.match(/(\d+(?:[.,]\d+)?)\s*(k|tr|m|trieu)\+?(?=\s|$|\+|[^a-z])/i);
     if (scaled) {
       const base = Number.parseFloat(scaled[1].replace(",", "."));
       if (!Number.isFinite(base)) return undefined;
@@ -88,7 +102,7 @@
       return Math.min(2_147_483_647, Math.round(base * mult));
     }
 
-    // Otherwise integer with optional thousands separators ("Đã bán 1.250", "523")
+    // Plain integer with optional thousands dots/commas: "Đã bán 1.250", "523+ đã bán"
     const plain = text.match(/(\d{1,3}(?:[.,]\d{3})+|\d+)/);
     if (!plain) return undefined;
     const digits = plain[1].replace(/[.,]/g, "");
@@ -100,7 +114,7 @@
   function parseRating(raw) {
     if (raw == null) return undefined;
     const cleaned = typeof raw === "number" ? raw : Number.parseFloat(String(raw).replace(",", "."));
-    if (!Number.isFinite(cleaned) || cleaned < 0 || cleaned > 5) return undefined;
+    if (!Number.isFinite(cleaned) || cleaned <= 0 || cleaned > 5) return undefined;
     return Math.round(cleaned * 100) / 100;
   }
 
@@ -126,24 +140,24 @@
           !u.username &&
           !u.password
         ) {
-          // Drop noisy tracking query parameters on Shopee/Lazada PDPs when safe
           const clean = `${u.origin}${u.pathname}${host.includes("tiktok") ? u.search : ""}`;
           return clean.length <= 500 ? clean : clean.slice(0, 500);
         }
       } catch (_) {
-        // Fall through to canonical synthesis below
+        // Fall through to canonical URL synthesis below
       }
     }
-    if (platform === "shopee" && shopId && itemId) {
-      const built = `https://shopee.vn/product/${shopId}/${itemId}`;
+    const baseItemId = String(itemId || "").split("_v")[0];
+    if (platform === "shopee" && shopId && baseItemId) {
+      const built = `https://shopee.vn/product/${shopId}/${baseItemId}`;
       return built.length <= 500 ? built : undefined;
     }
-    if (platform === "lazada" && itemId) {
-      const built = `https://www.lazada.vn/products/-i${itemId}.html`;
+    if (platform === "lazada" && baseItemId) {
+      const built = `https://www.lazada.vn/products/-i${baseItemId}.html`;
       return built.length <= 500 ? built : undefined;
     }
-    if (platform === "tiktok_shop" && itemId) {
-      const built = `https://shop.tiktok.com/view/product/${itemId}`;
+    if (platform === "tiktok_shop" && baseItemId) {
+      const built = `https://shop.tiktok.com/view/product/${baseItemId}`;
       return built.length <= 500 ? built : undefined;
     }
     return undefined;
@@ -203,15 +217,19 @@
     }
     const itemId = truncate(raw.itemId, 120);
     const name = truncate(raw.name, 500);
-    const priceVnd = parseVndPrice(raw.priceVnd);
+    const priceVnd = parseShopeeApiPrice(raw.priceVnd);
     if (!itemId || !name || !priceVnd) return null;
 
     const shopId = truncate(raw.shopId, 120);
-    const orig = parseVndPrice(raw.originalPriceVnd);
+    const orig = parseShopeeApiPrice(raw.originalPriceVnd);
+    const priceMax = parseShopeeApiPrice(raw.priceMaxVnd);
     const sold = parseSoldCount(raw.sold);
     const ratingStar = parseRating(raw.ratingStar);
     const shopName = truncate(raw.shopName, 150);
     const brand = truncate(raw.brand, 100);
+    const variantName = truncate(raw.variantName, 120);
+    const captureSource =
+      raw.captureSource === "api" || raw.captureSource === "jsonld" ? raw.captureSource : "dom";
     const url = sanitizeMarketplaceUrl(raw.url, platform, shopId, itemId);
     const capturedAtUtc = raw.capturedAtUtc || new Date().toISOString();
 
@@ -221,9 +239,15 @@
       name,
       priceVnd,
       capturedAtUtc,
+      captureSource,
     };
     if (shopId) clean.shopId = shopId;
     if (orig && orig > priceVnd) clean.originalPriceVnd = orig;
+    if (priceMax && priceMax > priceVnd) clean.priceMaxVnd = priceMax;
+    if (Boolean(raw.hasVariants) || (priceMax && priceMax > priceVnd) || variantName) {
+      clean.hasVariants = true;
+    }
+    if (variantName) clean.variantName = variantName;
     if (sold !== undefined) clean.sold = sold;
     if (ratingStar !== undefined) clean.ratingStar = ratingStar;
     if (shopName) clean.shopName = shopName;
@@ -233,6 +257,7 @@
   }
 
   function toCdpApiItem(item) {
+    // Strictly emit only fields permitted by backend `CdpCaptureItem` (extra="forbid")
     const out = {
       itemId: truncate(item.itemId, 120),
       name: truncate(item.name, 500),
@@ -317,6 +342,7 @@
     ALLOWED_HOSTS,
     normalizeText,
     parseVndPrice,
+    parseShopeeApiPrice,
     parseSoldCount,
     parseRating,
     detectPlatformFromHost,

@@ -15,8 +15,8 @@
 }
 
 body {
-  width: 420px;
-  min-height: 520px;
+  width: 430px;
+  min-height: 540px;
   max-height: 600px;
   margin: 0;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -44,6 +44,18 @@ body {
 .brand-title {
   font-size: 14px;
   font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ver {
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(20, 184, 166, 0.25);
+  color: #5eead4;
+  padding: 1px 5px;
+  border-radius: 4px;
 }
 
 .brand-sub {
@@ -279,7 +291,8 @@ select {
 
 .filter-pills {
   display: flex;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .pill {
@@ -287,7 +300,7 @@ select {
   background: var(--surface);
   color: var(--muted);
   border-radius: 9999px;
-  padding: 3px 9px;
+  padding: 3px 8px;
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -305,7 +318,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 300px;
+  max-height: 310px;
   padding-right: 2px;
 }
 
@@ -321,12 +334,19 @@ select {
   justify-content: space-between;
   align-items: center;
   gap: 6px;
-  margin-bottom: 3px;
+  margin-bottom: 4px;
+}
+
+.head-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
 }
 
 .sku-code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   color: var(--teal);
 }
@@ -364,11 +384,37 @@ select {
   color: #92400e;
 }
 
+.badge-variant {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
+.badge-warn {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.badge-src {
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 9px;
+}
+
 .item-title {
   font-weight: 600;
   font-size: 12px;
   line-height: 1.3;
   margin-bottom: 4px;
+}
+
+.item-link {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.item-link:hover {
+  color: var(--teal);
+  text-decoration: underline;
 }
 
 .item-meta {
@@ -378,6 +424,29 @@ select {
   gap: 6px;
   font-size: 11px;
   color: var(--muted);
+}
+
+.item-submeta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed #e2e8f0;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.ext-link {
+  color: var(--teal);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.ext-link:hover {
+  text-decoration: underline;
 }
 
 .sku-actions {

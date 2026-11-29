@@ -1,10 +1,11 @@
-/* Popup UI controller for ERP Smart Pricing Price Clipper. */
+/* Popup UI controller for ERP Smart Pricing Price Clipper v1.1. */
 (function () {
   "use strict";
 
   const H = globalThis.ErpClipperHelpers;
   let currentState = null;
   let platformFilter = "";
+  let matchedOnly = false;
 
   const els = {
     authStatusText: document.getElementById("authStatusText"),
@@ -22,6 +23,11 @@
     syncBanner: document.getElementById("syncBanner"),
     skuTabCount: document.getElementById("skuTabCount"),
     capturedTabCount: document.getElementById("capturedTabCount"),
+    countAll: document.getElementById("countAll"),
+    countShopee: document.getElementById("countShopee"),
+    countTiktok: document.getElementById("countTiktok"),
+    countLazada: document.getElementById("countLazada"),
+    matchedOnlyPill: document.getElementById("matchedOnlyPill"),
     categoryFilter: document.getElementById("categoryFilter"),
     reloadSkusBtn: document.getElementById("reloadSkusBtn"),
     skuSearchInput: document.getElementById("skuSearchInput"),
@@ -75,6 +81,7 @@
       els.logoutBtn.classList.add("hidden");
     }
 
+    const values = Object.values(state.capturedMap || {});
     const keys = Object.keys(state.capturedMap || {});
     const synced = keys.filter((k) => Boolean(state.syncedKeys && state.syncedKeys[k])).length;
     const pending = keys.length - synced;
@@ -84,6 +91,10 @@
     els.statPending.textContent = String(pending);
     els.skuTabCount.textContent = String((state.erpSkus || []).length);
     els.capturedTabCount.textContent = String(keys.length);
+    els.countAll.textContent = String(keys.length);
+    els.countShopee.textContent = String(values.filter((v) => v.platform === "shopee").length);
+    els.countTiktok.textContent = String(values.filter((v) => v.platform === "tiktok_shop").length);
+    els.countLazada.textContent = String(values.filter((v) => v.platform === "lazada").length);
     els.syncNowBtn.disabled = !state.token || pending === 0;
 
     const sum = state.lastSyncSummary;
@@ -200,7 +211,7 @@
   function platformBadge(platform) {
     if (platform === "shopee") return '<span class="badge badge-shopee">SHOPEE</span>';
     if (platform === "lazada") return '<span class="badge badge-lazada">LAZADA</span>';
-    return '<span class="badge badge-tiktok">TIKTOK SHOP</span>';
+    return '<span class="badge badge-tiktok">TIKTOK</span>';
   }
 
   function renderCapturedList(state) {
@@ -210,40 +221,73 @@
         item,
         synced: Boolean(state.syncedKeys && state.syncedKeys[key]),
       }))
-      .filter((entry) => !platformFilter || entry.item.platform === platformFilter)
+      .filter((entry) => (!platformFilter || entry.item.platform === platformFilter))
+      .filter((entry) => (!matchedOnly || Boolean(entry.item.matchedSku)))
       .sort((a, b) =>
         String(b.item.capturedAtUtc || "").localeCompare(String(a.item.capturedAtUtc || ""))
       );
 
     if (entries.length === 0) {
       els.capturedList.innerHTML =
-        '<div class="empty">Chưa có sản phẩm nào. Hãy mở tab Shopee, TikTok Shop hoặc Lazada rồi lướt như bình thường!</div>';
+        '<div class="empty">Chưa có sản phẩm phù hợp. Hãy mở Shopee, TikTok Shop hoặc Lazada rồi cuộn xem tự nhiên!</div>';
       return;
     }
 
     els.capturedList.innerHTML = entries
-      .slice(0, 120)
+      .slice(0, 150)
       .map(({ item, synced }) => {
+        const rangeHtml =
+          item.priceMaxVnd && item.priceMaxVnd > item.priceVnd
+            ? ` – <b>${escapeHtml(H.formatVnd(item.priceMaxVnd))}</b>`
+            : "";
         const origHtml =
           item.originalPriceVnd && item.originalPriceVnd > item.priceVnd
-            ? `<s>${escapeHtml(H.formatVnd(item.originalPriceVnd))}</s>`
+            ? ` <s>${escapeHtml(H.formatVnd(item.originalPriceVnd))}</s>`
+            : "";
+        const fakeWarn =
+          item.originalPriceVnd && item.originalPriceVnd >= item.priceVnd * 2
+            ? '<span class="badge badge-warn">Sale ảo ≥50%</span>'
+            : "";
+        const variantHtml = item.variantName
+          ? `<span class="badge badge-variant">${escapeHtml(item.variantName)}</span>`
+          : item.hasVariants
+            ? '<span class="badge badge-variant">Nhiều phân loại</span>'
             : "";
         const matchHtml = item.matchedSku
           ? `<span class="sku-code">→ ${escapeHtml(item.matchedSku.skuCode)}</span>`
           : "";
-        const soldHtml = typeof item.sold === "number" ? ` • Đã bán ${item.sold}` : "";
+        const srcTag = `<span class="badge badge-src">${escapeHtml((item.captureSource || "dom").toUpperCase())}</span>`;
+
+        const titleHtml = item.url
+          ? `<a class="item-link" href="${escapeHtml(item.url)}" target="_blank" rel="noopener">${escapeHtml(item.name)}</a>`
+          : escapeHtml(item.name);
+
+        const statsParts = [];
+        if (typeof item.sold === "number") statsParts.push(`Đã bán ${item.sold.toLocaleString("vi-VN")}`);
+        if (typeof item.ratingStar === "number") statsParts.push(`★ ${item.ratingStar}`);
+        const statsHtml = statsParts.join(" • ");
+
+        const shopHtml = item.shopName ? `🏪 ${escapeHtml(item.shopName)}` : `ID: ${escapeHtml(item.itemId)}`;
+        const openLinkHtml = item.url
+          ? `<a class="ext-link" href="${escapeHtml(item.url)}" target="_blank" rel="noopener">Mở SP ↗</a>`
+          : "";
+
         return `
           <div class="item-card">
             <div class="item-head">
-              <div>${platformBadge(item.platform)} ${matchHtml}</div>
+              <div class="head-tags">${platformBadge(item.platform)}${srcTag}${matchHtml}${variantHtml}${fakeWarn}</div>
               <span class="badge ${synced ? "badge-synced" : "badge-pending"}">
-                ${synced ? "Đã đẩy ERP" : "Chờ đẩy"}
+                ${synced ? "Đã đẩy" : "Chờ đẩy"}
               </span>
             </div>
-            <div class="item-title">${escapeHtml(item.name)}</div>
+            <div class="item-title">${titleHtml}</div>
             <div class="item-meta">
-              <span><b>${escapeHtml(H.formatVnd(item.priceVnd))}</b> ${origHtml}${escapeHtml(soldHtml)}</span>
-              <span>ID: ${escapeHtml(item.itemId)}</span>
+              <span><b>${escapeHtml(H.formatVnd(item.priceVnd))}</b>${rangeHtml}${origHtml}</span>
+              <span>${escapeHtml(statsHtml)}</span>
+            </div>
+            <div class="item-submeta">
+              <span>${shopHtml}</span>
+              ${openLinkHtml}
             </div>
           </div>
         `;
@@ -264,7 +308,6 @@
     renderAll(res.state);
   }
 
-  // Event bindings
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
@@ -275,13 +318,19 @@
     });
   });
 
-  document.querySelectorAll(".pill").forEach((pill) => {
+  document.querySelectorAll(".pill[data-platform]").forEach((pill) => {
     pill.addEventListener("click", () => {
-      document.querySelectorAll(".pill").forEach((p) => p.classList.remove("active"));
+      document.querySelectorAll(".pill[data-platform]").forEach((p) => p.classList.remove("active"));
       pill.classList.add("active");
       platformFilter = pill.getAttribute("data-platform") || "";
       if (currentState) renderCapturedList(currentState);
     });
+  });
+
+  els.matchedOnlyPill.addEventListener("click", () => {
+    matchedOnly = !matchedOnly;
+    els.matchedOnlyPill.classList.toggle("active", matchedOnly);
+    if (currentState) renderCapturedList(currentState);
   });
 
   els.loginBtn.addEventListener("click", async () => {

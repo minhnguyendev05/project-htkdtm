@@ -1,0 +1,466 @@
+/* Passive MAIN-world JSON observer for Shopee, Lazada, and TikTok Shop pages.
+ * Strictly read-only: taps already-loaded marketplace search/PDP responses without
+ * sending extra requests, modifying traffic, or interacting with UI controls.
+ */
+(function (root) {
+  "use strict";
+
+  function parseShopeeNumPrice(raw) {
+    if (raw == null) return null;
+    if (typeof raw === "number") {
+      if (!Number.isFinite(raw) || raw <= 0) return null;
+      const val = raw > 500_000_000 ? Math.round(raw / 100_000) : Math.round(raw);
+      return val >= 1000 && val <= 500_000_000 ? val : null;
+    }
+    const str = String(raw).trim();
+    if (!str) return null;
+    if (/^\d+(?:\.\d+)?$/.test(str)) {
+      const n = Number(str);
+      if (n <= 0) return null;
+      const val = n > 500_000_000 ? Math.round(n / 100_000) : Math.round(n);
+      return val >= 1000 && val <= 500_000_000 ? val : null;
+    }
+    const m = str.match(/(\d{1,3}(?:[.,]\d{3})+|\d{4,9})/);
+    if (!m) return null;
+    const parsed = Number.parseInt(m[1].replace(/[.,]/g, ""), 10);
+    return Number.isFinite(parsed) && parsed >= 1000 && parsed <= 500_000_000 ? parsed : null;
+  }
+
+  function parseCount(raw) {
+    if (raw == null) return undefined;
+    if (typeof raw === "number") {
+      return Number.isFinite(raw) && raw >= 0 ? Math.min(2_147_483_647, Math.round(raw)) : undefined;
+    }
+    const text = String(raw).trim().toLowerCase();
+    if (!text) return undefined;
+    const scaled = text.match(/(\d+(?:[.,]\d+)?)\s*(k|tr|m|trieu)\+?(?=\s|$|\+|[^a-z])/i);
+    if (scaled) {
+      const base = Number.parseFloat(scaled[1].replace(",", "."));
+      if (!Number.isFinite(base)) return undefined;
+      const unit = scaled[2].toLowerCase();
+      return Math.min(2_147_483_647, Math.round(base * (unit === "k" ? 1000 : 1_000_000)));
+    }
+    const m = text.match(/(\d{1,3}(?:[.,]\d{3})+|\d+)/);
+    if (!m) return undefined;
+    const parsed = Number.parseInt(m[1].replace(/[.,]/g, ""), 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? Math.min(2_147_483_647, parsed) : undefined;
+  }
+
+  function parseStar(raw) {
+    if (raw == null) return undefined;
+    const num = typeof raw === "number" ? raw : Number.parseFloat(String(raw).replace(",", "."));
+    if (!Number.isFinite(num) || num <= 0 || num > 5) return undefined;
+    return Math.round(num * 100) / 100;
+  }
+
+  function normalizeBrand(raw) {
+    if (!raw || typeof raw !== "string") return undefined;
+    const clean = raw.trim();
+    if (!clean || clean === "0" || clean.toLowerCase() === "no brand" || clean.toLowerCase() === "oem") {
+      return undefined;
+    }
+    return clean;
+  }
+
+  function extractShopeeBasicItem(basic, shopNameOverride) {
+    if (!basic || typeof basic !== "object") return null;
+    const itemId = basic.itemid || basic.item_id;
+    const shopId = basic.shopid || basic.shop_id;
+    const title = basic.name || basic.title;
+    if (!itemId || !title) return null;
+
+    const priceVnd =
+      parseShopeeNumPrice(basic.price_min) ||
+      parseShopeeNumPrice(basic.price) ||
+      parseShopeeNumPrice(basic.price_max);
+    if (!priceVnd) return null;
+
+    const priceMaxVnd = parseShopeeNumPrice(basic.price_max);
+    const origRaw =
+      parseShopeeNumPrice(basic.price_before_discount) ||
+      parseShopeeNumPrice(basic.price_min_before_discount) ||
+      parseShopeeNumPrice(basic.price_max_before_discount);
+    const originalPriceVnd = origRaw && origRaw > priceVnd ? origRaw : undefined;
+
+    const soldRaw =
+      basic.historical_sold != null && basic.historical_sold > 0
+        ? basic.historical_sold
+        : basic.sold;
+    const sold = parseCount(soldRaw);
+    const ratingStar = parseStar(
+      (basic.item_rating && basic.item_rating.rating_star) || basic.rating_star
+    );
+    const shopName =
+      shopNameOverride ||
+      basic.shop_name ||
+      (basic.shop_location ? `Shopee (${basic.shop_location})` : undefined);
+
+    const out = {
+      platform: "shopee",
+      itemId: String(itemId),
+      name: String(title).trim(),
+      priceVnd,
+      captureSource: "api",
+    };
+    if (shopId) {
+      out.shopId = String(shopId);
+      out.url = `https://shopee.vn/product/${shopId}/${itemId}`;
+    }
+    if (priceMaxVnd && priceMaxVnd > priceVnd) {
+      out.priceMaxVnd = priceMaxVnd;
+      out.hasVariants = true;
+    }
+    if (originalPriceVnd) out.originalPriceVnd = originalPriceVnd;
+    if (sold !== undefined) out.sold = sold;
+    if (ratingStar !== undefined) out.ratingStar = ratingStar;
+    if (shopName) out.shopName = String(shopName).trim();
+    const brand = normalizeBrand(basic.brand);
+    if (brand) out.brand = brand;
+    return out;
+  }
+
+  function extractShopeePdp(payload) {
+    const rootData = (payload && payload.data) || payload;
+    if (!rootData || typeof rootData !== "object") return [];
+    const item = rootData.item;
+    if (!item || typeof item !== "object" || (!item.itemid && !item.item_id)) return [];
+
+    const shopInfo = rootData.shop_detailed || rootData.shop_info || {};
+    const shopName = shopInfo.name || (shopInfo.account && shopInfo.account.username) || item.shop_name;
+    const base = extractShopeeBasicItem(item, shopName);
+    if (!base) return [];
+
+    const results = [base];
+    const models = Array.isArray(item.models) ? item.models : [];
+    if (models.length >= 2) {
+      const candidates = [];
+      const seenPrices = new Set();
+      for (let i = 0; i < models.length; i++) {
+        const m = models[i];
+        if (!m || typeof m !== "object" || !m.name) continue;
+        if (typeof m.stock === "number" && m.stock <= 0) continue;
+        const mPrice = parseShopeeNumPrice(m.price);
+        if (!mPrice) continue;
+        seenPrices.add(mPrice);
+        candidates.push({ model: m, priceVnd: mPrice, index: i });
+      }
+
+      // Only emit separate variant rows when there are >= 2 distinct prices (e.g. 64GB vs 128GB)
+      if (seenPrices.size >= 2) {
+        base.hasVariants = true;
+        const usedPriceLabels = new Set();
+        let addedVariants = 0;
+        for (const cand of candidates) {
+          if (addedVariants >= 12) break;
+          const mName = String(cand.model.name).trim();
+          const priceKey = `${cand.priceVnd}|${mName.toLowerCase()}`;
+          if (usedPriceLabels.has(priceKey)) continue;
+          // Skip identical-price variants once one representative at that price exists
+          if (usedPriceLabels.has(String(cand.priceVnd))) continue;
+          usedPriceLabels.add(String(cand.priceVnd));
+          usedPriceLabels.add(priceKey);
+
+          const mOrig = parseShopeeNumPrice(cand.model.price_before_discount);
+          const vId = cand.model.modelid || cand.model.model_id || cand.index;
+          results.push({
+            ...base,
+            itemId: `${base.itemId}_v${vId}`,
+            name: `${base.name} [${mName}]`.slice(0, 500),
+            priceVnd: cand.priceVnd,
+            priceMaxVnd: undefined,
+            originalPriceVnd: mOrig && mOrig > cand.priceVnd ? mOrig : undefined,
+            variantName: mName.slice(0, 120),
+            hasVariants: true,
+          });
+          addedVariants += 1;
+        }
+      }
+    }
+    return results;
+  }
+
+  function extractShopeeItems(payload) {
+    if (!payload || typeof payload !== "object") return [];
+    const results = [...extractShopeePdp(payload)];
+    const seenIds = new Set(results.map((r) => r.itemId));
+
+    const queue = [payload];
+    let steps = 0;
+    while (queue.length > 0 && steps < 3000) {
+      const cur = queue.shift();
+      steps += 1;
+      if (!cur || typeof cur !== "object") continue;
+
+      if (Array.isArray(cur)) {
+        for (const el of cur) {
+          if (el && typeof el === "object") queue.push(el);
+        }
+        continue;
+      }
+
+      const candidate = cur.item_basic && typeof cur.item_basic === "object" ? cur.item_basic : cur;
+      if ((candidate.itemid || candidate.item_id) && (candidate.name || candidate.title)) {
+        const parsed = extractShopeeBasicItem(candidate);
+        if (parsed && !seenIds.has(parsed.itemId)) {
+          seenIds.add(parsed.itemId);
+          results.push(parsed);
+        }
+      }
+
+      for (const k of Object.keys(cur)) {
+        if (k === "models" || k === "tier_variations") continue;
+        const val = cur[k];
+        if (val && typeof val === "object") queue.push(val);
+      }
+    }
+    return results;
+  }
+
+  function extractLazadaItems(payload) {
+    if (!payload || typeof payload !== "object") return [];
+    const results = [];
+    const seen = new Set();
+
+    const listItems =
+      (payload.mods && Array.isArray(payload.mods.listItems) && payload.mods.listItems) ||
+      (payload.data && payload.data.mods && Array.isArray(payload.data.mods.listItems) && payload.data.mods.listItems) ||
+      [];
+
+    for (const it of listItems) {
+      if (!it || typeof it !== "object") continue;
+      const itemId = it.itemId || it.nid;
+      const name = it.name;
+      const priceVnd = parseShopeeNumPrice(it.price || it.priceShow);
+      if (!itemId || !name || !priceVnd) continue;
+
+      const orig = parseShopeeNumPrice(it.originalPrice || it.originalPriceShow);
+      let url = it.itemUrl || it.productUrl;
+      if (url && String(url).startsWith("//")) url = `https:${url}`;
+      else if (url && String(url).startsWith("/")) url = `https://www.lazada.vn${url}`;
+
+      const row = {
+        platform: "lazada",
+        itemId: String(itemId),
+        name: String(name).trim(),
+        priceVnd,
+        captureSource: "api",
+      };
+      if (orig && orig > priceVnd) row.originalPriceVnd = orig;
+      const sold = parseCount(it.itemSoldCntShow);
+      if (sold !== undefined) row.sold = sold;
+      const rating = parseStar(it.ratingScore);
+      if (rating !== undefined) row.ratingStar = rating;
+      if (it.sellerName) row.shopName = String(it.sellerName).trim();
+      const brand = normalizeBrand(it.brandName);
+      if (brand) row.brand = brand;
+      if (url) row.url = url;
+      seen.add(row.itemId);
+      results.push(row);
+    }
+    return results;
+  }
+
+  function extractTikTokApiItems(payload) {
+    if (!payload || typeof payload !== "object") return [];
+    const results = [];
+    const seen = new Set();
+    const queue = [payload];
+    let steps = 0;
+
+    while (queue.length > 0 && steps < 3000) {
+      const cur = queue.shift();
+      steps += 1;
+      if (!cur || typeof cur !== "object") continue;
+      if (Array.isArray(cur)) {
+        for (const el of cur) if (el && typeof el === "object") queue.push(el);
+        continue;
+      }
+
+      const pid = cur.product_id || cur.productId;
+      const pname = cur.title || cur.product_name;
+      const pprice =
+        (cur.price && (cur.price.sale_price || cur.price.min_price || cur.price.price)) ||
+        cur.sale_price ||
+        cur.min_price;
+      if (pid && pname && pprice) {
+        const priceVnd = parseShopeeNumPrice(pprice);
+        if (priceVnd && !seen.has(String(pid))) {
+          seen.add(String(pid));
+          const orig = parseShopeeNumPrice(
+            (cur.price && (cur.price.original_price || cur.price.market_price)) || cur.original_price
+          );
+          const row = {
+            platform: "tiktok_shop",
+            itemId: String(pid),
+            name: String(pname).trim(),
+            priceVnd,
+            url: `https://shop.tiktok.com/view/product/${pid}`,
+            captureSource: "api",
+          };
+          if (orig && orig > priceVnd) row.originalPriceVnd = orig;
+          const sold = parseCount(cur.sold_count || cur.sales_count || cur.sold_count_str);
+          if (sold !== undefined) row.sold = sold;
+          const rating = parseStar(cur.product_rating || (cur.rate_info && cur.rate_info.score));
+          if (rating !== undefined) row.ratingStar = rating;
+          const seller = (cur.seller && (cur.seller.name || cur.seller.shop_name)) || cur.shop_name;
+          if (seller) row.shopName = String(seller).trim();
+          results.push(row);
+        }
+      }
+
+      for (const k of Object.keys(cur)) {
+        const v = cur[k];
+        if (v && typeof v === "object") queue.push(v);
+      }
+    }
+    return results;
+  }
+
+  function shouldInspectUrl(hostname, urlStr) {
+    const url = String(urlStr || "");
+    if (!url) return false;
+    const host = (hostname || "").toLowerCase();
+    if (host.includes("shopee.vn")) {
+      return (
+        url.includes("/api/v4/search/") ||
+        url.includes("/api/v4/pdp/") ||
+        url.includes("/api/v4/item/") ||
+        url.includes("/api/v4/recommend/") ||
+        url.includes("/api/v4/pages/") ||
+        url.includes("/api/v2/search_items") ||
+        url.includes("/api/v2/item/get")
+      );
+    }
+    if (host.includes("lazada.vn")) {
+      return url.includes("ajax=true") || url.includes("mtop.lazada") || url.includes("/catalog/");
+    }
+    if (host.includes("tiktok.com")) {
+      return (
+        url.includes("/api/search/") ||
+        url.includes("/api/v1/shop/") ||
+        url.includes("/oec/") ||
+        url.includes("/ecom/")
+      );
+    }
+    return false;
+  }
+
+  function extractByHost(hostname, payload) {
+    const host = (hostname || "").toLowerCase();
+    if (host.includes("shopee.vn")) return extractShopeeItems(payload);
+    if (host.includes("lazada.vn")) return extractLazadaItems(payload);
+    if (host.includes("tiktok.com")) return extractTikTokApiItems(payload);
+    return [];
+  }
+
+  // Export for Node unit testing
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = {
+      parseShopeeNumPrice,
+      parseCount,
+      parseStar,
+      extractShopeeItems,
+      extractShopeePdp,
+      extractLazadaItems,
+      extractTikTokApiItems,
+      shouldInspectUrl,
+      extractByHost,
+    };
+  }
+
+  // Browser MAIN-world runtime hook
+  if (typeof window === "undefined" || !window.location) return;
+  if (window.__erpClipperBridgeInstalled) return;
+  window.__erpClipperBridgeInstalled = true;
+
+  let contentReady = false;
+  const pendingQueue = [];
+
+  function dispatchItems(items) {
+    if (!Array.isArray(items) || items.length === 0) return;
+    if (!contentReady) {
+      pendingQueue.push(...items);
+      if (pendingQueue.length > 500) pendingQueue.splice(0, pendingQueue.length - 500);
+      return;
+    }
+    window.postMessage({ source: "ERP_CLIPPER_BRIDGE", items }, window.location.origin);
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.origin !== window.location.origin || !event.data) return;
+    if (event.data.source === "ERP_CLIPPER_READY") {
+      contentReady = true;
+      if (pendingQueue.length > 0) {
+        const flushed = pendingQueue.splice(0, pendingQueue.length);
+        window.postMessage({ source: "ERP_CLIPPER_BRIDGE", items: flushed }, window.location.origin);
+      }
+    }
+  });
+
+  function handleJsonText(urlStr, text) {
+    try {
+      if (!text || text.length < 20) return;
+      const parsed = JSON.parse(text);
+      const items = extractByHost(window.location.hostname, parsed);
+      if (items.length > 0) dispatchItems(items);
+    } catch (_) {
+      // Ignore non-JSON or malformed payloads
+    }
+  }
+
+  if (typeof window.fetch === "function") {
+    const origFetch = window.fetch;
+    window.fetch = function (...args) {
+      const promise = origFetch.apply(this, args);
+      try {
+        const reqUrl =
+          typeof args[0] === "string" ? args[0] : args[0] && args[0].url ? args[0].url : "";
+        if (shouldInspectUrl(window.location.hostname, reqUrl)) {
+          promise
+            .then((resp) => {
+              if (!resp || !resp.ok || typeof resp.clone !== "function") return;
+              const ct = (resp.headers && resp.headers.get("content-type")) || "";
+              if (ct && !ct.includes("json")) return;
+              return resp.clone().text().then((txt) => handleJsonText(reqUrl, txt));
+            })
+            .catch(() => {});
+        }
+      } catch (_) {
+        // Never break page fetch behavior
+      }
+      return promise;
+    };
+  }
+
+  if (typeof XMLHttpRequest !== "undefined") {
+    const origOpen = XMLHttpRequest.prototype.open;
+    const origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      this.__erpUrl = url ? String(url) : "";
+      return origOpen.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function () {
+      try {
+        if (this.__erpUrl && shouldInspectUrl(window.location.hostname, this.__erpUrl)) {
+          this.addEventListener(
+            "load",
+            function () {
+              try {
+                if (this.status >= 200 && this.status < 300) {
+                  if (!this.responseType || this.responseType === "text") {
+                    handleJsonText(this.__erpUrl, this.responseText);
+                  } else if (this.responseType === "json" && this.response) {
+                    const items = extractByHost(window.location.hostname, this.response);
+                    if (items.length > 0) dispatchItems(items);
+                  }
+                }
+              } catch (_) {}
+            },
+            { once: true }
+          );
+        }
+      } catch (_) {}
+      return origSend.apply(this, arguments);
+    };
+  }
+})(typeof globalThis !== "undefined" ? globalThis : self);

@@ -66,6 +66,18 @@ def test_merge_extension_capture_deduplicates_and_unions_history(tmp_path: Path)
                         "capturedAtUtc": "2026-11-29T11:30:00+00:00",
                     },
                     {
+                        "platform": "shopee",
+                        "itemId": "22999111_v901",
+                        "shopId": "111222",
+                        "name": "Chuột không dây Logitech M331 Silent Plus chính hãng [Đen]",
+                        "priceVnd": 339000,
+                        "sold": 1200,
+                        "ratingStar": 4.9,
+                        "shopName": "Logitech Flagship",
+                        "url": "https://shopee.vn/product/111222/22999111",
+                        "capturedAtUtc": "2026-11-29T11:32:00+00:00",
+                    },
+                    {
                         "platform": "tiktok_shop",
                         "itemId": "17309988776655",
                         "name": "Củ sạc nhanh Anker 312 20W PD USB-C chính hãng",
@@ -93,11 +105,11 @@ def test_merge_extension_capture_deduplicates_and_unions_history(tmp_path: Path)
 
     bundle, normalized, stats = merge_capture_file(capture_path, snapshot_path=snapshot_path)
 
-    assert len(normalized) == 3
-    assert stats["added"] == 2
+    assert len(normalized) == 4
+    assert stats["added"] == 3
     assert stats["updated"] == 1
-    assert bundle["total_listings"] == 3
-    assert bundle["by_marketplace"] == {"SHOPEE": 1, "TIKTOK_SHOP": 1, "LAZADA": 1}
+    assert bundle["total_listings"] == 4
+    assert bundle["by_marketplace"] == {"SHOPEE": 2, "TIKTOK_SHOP": 1, "LAZADA": 1}
 
     by_id = {row["external_item_id"]: row for row in bundle["items"]}
     # Shopee item preserved old history point + added new date + preserved sold_count

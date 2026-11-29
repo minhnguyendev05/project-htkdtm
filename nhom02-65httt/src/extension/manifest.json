@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ERP Smart Pricing — Price Clipper",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Thu thập giá thị trường thực tế chủ động khi người dùng duyệt Shopee, Lazada, TikTok Shop và đồng bộ về hệ thống ERP Smart Pricing.",
   "permissions": [
     "storage",
@@ -35,10 +35,25 @@
         "https://www.tiktok.com/*"
       ],
       "js": [
+        "page_bridge.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://shopee.vn/*",
+        "https://www.shopee.vn/*",
+        "https://lazada.vn/*",
+        "https://www.lazada.vn/*",
+        "https://shop.tiktok.com/*",
+        "https://www.tiktok.com/*"
+      ],
+      "js": [
         "helpers.js",
         "content.js"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_start"
     }
   ]
 }

@@ -9,7 +9,7 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-title">ERP Price Clipper</div>
+      <div class="brand-title">ERP Price Clipper <span class="ver">v1.1</span></div>
       <div class="brand-sub" id="authStatusText">Chưa kết nối ERP</div>
     </div>
     <div class="topbar-actions">
@@ -94,10 +94,11 @@
         <button id="clearBtn" class="btn btn-danger">Xóa</button>
       </div>
       <div class="filter-pills">
-        <button class="pill active" data-platform="">Tất cả</button>
-        <button class="pill" data-platform="shopee">Shopee</button>
-        <button class="pill" data-platform="tiktok_shop">TikTok Shop</button>
-        <button class="pill" data-platform="lazada">Lazada</button>
+        <button class="pill active" data-platform="">Tất cả (<span id="countAll">0</span>)</button>
+        <button class="pill" data-platform="shopee">Shopee (<span id="countShopee">0</span>)</button>
+        <button class="pill" data-platform="tiktok_shop">TikTok (<span id="countTiktok">0</span>)</button>
+        <button class="pill" data-platform="lazada">Lazada (<span id="countLazada">0</span>)</button>
+        <button class="pill" id="matchedOnlyPill" title="Chỉ xem sản phẩm khớp SKU ERP">Khớp SKU</button>
       </div>
     </div>
     <div id="capturedList" class="list"></div>
