@@ -12,7 +12,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, Query, status
 from market_data.persistence import persist_competitor_prices
 from market_data.tasks import crawl_and_store_task
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permission
@@ -107,10 +107,12 @@ def list_competitors(
 def list_competitor_prices(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100, alias="pageSize"),
+    q: str | None = Query(default=None, max_length=120),
     sku_code: str | None = Query(default=None, alias="skuCode", max_length=64),
     marketplace_code: str | None = Query(
         default=None, alias="marketplaceCode", max_length=32
     ),
+    source_type: str | None = Query(default=None, alias="sourceType", max_length=24),
     match_status: Literal[
         "AUTO_MATCHED", "MANUALLY_MATCHED", "NEEDS_REVIEW", "REJECTED"
     ] | None = Query(default=None, alias="matchStatus"),
@@ -119,12 +121,25 @@ def list_competitor_prices(
 ) -> Envelope[list[CompetitorPriceRead]]:
     """Return paginated competitor observations from the canonical market tables."""
     filters = []
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        filters.append(
+            or_(
+                CompetitorPrice.raw_title.ilike(pattern),
+                CompetitorPrice.product_name.ilike(pattern),
+                CompetitorPrice.sku_code.ilike(pattern),
+                CompetitorPrice.competitor_name.ilike(pattern),
+                CompetitorPrice.external_item_id.ilike(pattern),
+            )
+        )
     if sku_code and sku_code.strip():
         filters.append(CompetitorPrice.sku_code == sku_code.strip().upper())
     if marketplace_code and marketplace_code.strip():
         filters.append(
             CompetitorPrice.marketplace_code == marketplace_code.strip().upper()
         )
+    if source_type and source_type.strip():
+        filters.append(CompetitorPrice.source_type == source_type.strip().upper())
     if match_status and match_status.strip():
         filters.append(CompetitorPrice.match_status == match_status.strip().upper())
 

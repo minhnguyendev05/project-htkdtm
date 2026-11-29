@@ -197,3 +197,12 @@ def test_crawler_ingest_cdp_accepts_extension_batch_payload(
     listing_resp = client.get("/api/v1/competitor-prices", headers=headers)
     assert listing_resp.status_code == 200
     assert listing_resp.json()["meta"]["total"] == 2
+    rows_by_id = {r["externalItemId"]: r for r in listing_resp.json()["data"]}
+    assert float(rows_by_id["2299911101"]["listedPrice"]) == 450000.0
+    assert float(rows_by_id["2299911101"]["effectivePrice"]) == 335000.0
+    assert float(rows_by_id["17309988776655"]["listedPrice"]) == 329000.0
+
+    search_resp = client.get("/api/v1/competitor-prices?q=17309988776655", headers=headers)
+    assert search_resp.status_code == 200
+    assert search_resp.json()["meta"]["total"] == 1
+    assert search_resp.json()["data"][0]["externalItemId"] == "17309988776655"

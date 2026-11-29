@@ -75,10 +75,18 @@
       els.authStatusText.textContent = `Đã kết nối: ${state.user.email || "ERP"}`;
       els.loginPanel.classList.add("hidden");
       els.logoutBtn.classList.remove("hidden");
+      els.loginError.classList.add("hidden");
     } else {
-      els.authStatusText.textContent = "Chưa đăng nhập ERP (chỉ lưu nội bộ)";
+      els.authStatusText.textContent = state.sessionExpired
+        ? "Phiên đã hết hạn — cần đăng nhập lại"
+        : "Chưa đăng nhập ERP (chỉ lưu nội bộ)";
       els.loginPanel.classList.remove("hidden");
       els.logoutBtn.classList.add("hidden");
+      if (state.sessionExpired) {
+        els.loginError.textContent =
+          "Phiên đăng nhập đã hết hạn. Bấm 'Kết nối & Tải 65 SKU gợi ý' để đăng nhập lại và tự đẩy tiếp dữ liệu chờ.";
+        els.loginError.classList.remove("hidden");
+      }
     }
 
     const values = Object.values(state.capturedMap || {});
@@ -102,7 +110,19 @@
       els.syncBanner.classList.remove("hidden");
       if (sum.error) {
         els.syncBanner.classList.add("error");
-        els.syncBanner.textContent = `Lỗi đồng bộ: ${sum.error}`;
+        const isAuthErr = state.sessionExpired || /token|hết hạn|401/i.test(sum.error);
+        els.syncBanner.innerHTML =
+          `<span>Lỗi đồng bộ: ${escapeHtml(sum.error)}</span>` +
+          (isAuthErr
+            ? ' <button id="quickReloginBtn" class="btn btn-primary" style="margin-left:6px;padding:2px 8px;font-size:11px">Đăng nhập lại</button>'
+            : "");
+        const reloginBtn = document.getElementById("quickReloginBtn");
+        if (reloginBtn) {
+          reloginBtn.addEventListener("click", () => {
+            els.loginPanel.classList.remove("hidden");
+            els.loginBtn.click();
+          });
+        }
       } else {
         els.syncBanner.classList.remove("error");
         els.syncBanner.textContent =

@@ -102,6 +102,7 @@ export interface Competitor {
   marketplaceCode: string;
   storeUrl: string;
   status: 'TRACKING' | 'PAUSED';
+  listingCount?: number;
 }
 
 export type SourceType = 'MANUAL' | 'CSV' | 'API' | 'PUBLIC_PAGE' | 'DEMO';
@@ -118,6 +119,12 @@ export interface CompetitorPrice {
   effectivePrice: number | null;
   sourceType: SourceType;
   sourceName: string;
+  sourceUrl?: string | null;
+  soldCount?: number | null;
+  rating?: number | null;
+  matchStatus?: string;
+  fakeSaleWarning?: boolean;
+  verdict?: string | null;
   observedAt: string;
   confidence: number;
   isOutlier: boolean;

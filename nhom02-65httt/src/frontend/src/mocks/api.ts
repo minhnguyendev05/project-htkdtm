@@ -145,11 +145,13 @@ function mapListing(raw: Record<string, unknown>): ChannelListing {
 
 function mapCompetitorPrice(raw: Record<string, unknown>): CompetitorPrice {
   const compName = String(raw.competitorName ?? '');
+  const rawTitle = String(raw.rawTitle ?? '').trim();
+  const baseName = String(raw.productName ?? '').trim();
   return {
     id: String(raw.id),
     skuId: String(raw.productId ?? ''),
-    skuCode: String(raw.skuCode ?? '—'),
-    productName: String(raw.productName ?? ''),
+    skuCode: raw.skuCode ? String(raw.skuCode) : '—',
+    productName: rawTitle || baseName,
     competitorId: compName,
     competitorName: compName,
     marketplaceCode: String(raw.marketplaceCode ?? ''),
@@ -157,6 +159,12 @@ function mapCompetitorPrice(raw: Record<string, unknown>): CompetitorPrice {
     effectivePrice: nullableNum(raw.effectivePrice),
     sourceType: (raw.sourceType as CompetitorPrice['sourceType']) ?? 'API',
     sourceName: String(raw.sourceName ?? ''),
+    sourceUrl: (raw.sourceUrl as string | null) ?? null,
+    soldCount: nullableNum(raw.soldCount),
+    rating: nullableNum(raw.rating),
+    matchStatus: raw.matchStatus ? String(raw.matchStatus) : undefined,
+    fakeSaleWarning: Boolean(raw.fakeSaleWarning),
+    verdict: (raw.verdict as string | null) ?? null,
     observedAt: String(raw.observedAt ?? ''),
     confidence: num(raw.confidence, 1),
     isOutlier: Boolean(raw.isOutlier),
@@ -392,34 +400,28 @@ export async function listCompetitorPrices(params: {
   page?: number;
   pageSize?: number;
 }): Promise<Paged<CompetitorPrice>> {
-  const needsClientFilter = Boolean(params.q?.trim() || params.sourceType || params.staleOnly);
+  const needsClientStale = Boolean(params.staleOnly);
   const res = await apiRequest<Record<string, unknown>[], PageMeta>('/competitor-prices', {
     params: {
+      q: params.q?.trim() || undefined,
       marketplaceCode: params.marketplace || undefined,
-      page: needsClientFilter ? 1 : (params.page ?? 1),
-      pageSize: needsClientFilter ? 100 : (params.pageSize ?? 10),
+      sourceType: params.sourceType || undefined,
+      page: needsClientStale ? 1 : (params.page ?? 1),
+      pageSize: needsClientStale ? 100 : (params.pageSize ?? 10),
     },
   });
 
   const mapped = res.data.map(mapCompetitorPrice);
-  if (!needsClientFilter) {
+  if (!needsClientStale) {
     return {
       data: mapped,
       meta: res.meta ?? defaultMeta(mapped.length, params.page, params.pageSize),
     };
   }
 
-  const q = params.q?.trim().toLowerCase() ?? '';
   const filtered = mapped.filter((p) => {
-    if (q && !`${p.skuCode} ${p.productName} ${p.competitorName}`.toLowerCase().includes(q)) {
-      return false;
-    }
-    if (params.sourceType && p.sourceType !== params.sourceType) return false;
-    if (params.staleOnly) {
-      const ageHours = (Date.now() - new Date(p.observedAt).getTime()) / 36e5;
-      if (ageHours <= COMPETITOR_MAX_AGE_HOURS) return false;
-    }
-    return true;
+    const ageHours = (Date.now() - new Date(p.observedAt).getTime()) / 36e5;
+    return ageHours > COMPETITOR_MAX_AGE_HOURS;
   });
   return paginateLocal(filtered, params.page ?? 1, params.pageSize ?? 10);
 }
@@ -742,8 +744,15 @@ export async function listCollectedCompetitorPrices(params: {
   page?: number;
   pageSize?: number;
 }): Promise<Paged<CollectedCompetitorPrice>> {
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 12;
   const res = await apiRequest<Record<string, unknown>[], PageMeta>('/competitor-prices', {
-    params: { page: 1, pageSize: 100 },
+    params: {
+      q: params.q?.trim() || undefined,
+      marketplaceCode: params.categoryId || undefined,
+      page,
+      pageSize,
+    },
   });
 
   const mapped: CollectedCompetitorPrice[] = res.data.map((row) => {
@@ -754,12 +763,12 @@ export async function listCollectedCompetitorPrices(params: {
     const marketplace = String(row.marketplaceCode ?? 'SHOPEE');
     return {
       id: String(row.id),
-      marketplaceCode: 'TIKTOK_SHOP',
+      marketplaceCode: marketplace,
       categoryId: marketplace,
       categoryName: marketplace,
       externalProductId: String(row.externalItemId ?? row.skuCode ?? row.id),
       productTitle: String(row.rawTitle ?? row.productName ?? ''),
-      url: String(row.sourceUrl ?? '#'),
+      url: String(row.sourceUrl ?? ''),
       sellerId: String(row.competitorName ?? ''),
       sellerName: String(row.competitorName ?? ''),
       brand: null,
@@ -770,11 +779,15 @@ export async function listCollectedCompetitorPrices(params: {
       isPromotional: discountPct !== null && discountPct > 0,
       rating: nullableNum(row.rating),
       reviewCount: 0,
-      soldCount: num(row.soldCount),
-      skuCount: 1,
-      isOutlier: Boolean(row.isOutlier || row.fakeSaleWarning),
+      soldCount: nullableNum(row.soldCount),
+      skuCount: row.skuCode ? 1 : 0,
+      skuCode: row.skuCode ? String(row.skuCode) : null,
+      matchStatus: String(row.matchStatus ?? ''),
+      fakeSaleWarning: Boolean(row.fakeSaleWarning),
+      verdict: row.verdict ? String(row.verdict) : null,
+      isOutlier: Boolean(row.isOutlier),
       observedAt: String(row.observedAt ?? ''),
-      sourceType: 'API',
+      sourceType: String(row.sourceType ?? 'API'),
       sourceName: String(row.sourceName ?? ''),
       confidence: num(row.confidence, 1),
     };
@@ -792,19 +805,11 @@ export async function listCollectedCompetitorPrices(params: {
     source: 'PostgreSQL / Crawler API',
     categoryCounts: catCounts,
     total: res.meta?.total ?? mapped.length,
-    note: 'Dữ liệu đối thủ đã đồng bộ vào hệ thống',
+    note: 'Dữ liệu thực đa sàn đã đồng bộ vào hệ thống',
   };
 
-  const q = params.q?.trim().toLowerCase() ?? '';
-  const filtered = mapped.filter((r) => {
-    if (
-      q &&
-      !`${r.productTitle} ${r.sellerName} ${r.externalProductId}`.toLowerCase().includes(q)
-    ) {
-      return false;
-    }
-    if (params.categoryId && r.categoryId !== params.categoryId) return false;
-    return true;
-  });
-  return paginateLocal(filtered, params.page ?? 1, params.pageSize ?? 12);
+  return {
+    data: mapped,
+    meta: res.meta ?? defaultMeta(mapped.length, page, pageSize),
+  };
 }

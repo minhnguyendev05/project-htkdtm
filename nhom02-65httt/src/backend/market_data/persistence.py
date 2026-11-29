@@ -270,7 +270,13 @@ def persist_competitor_prices(
             row.get("seller") or marketplace, "competitor_name", 150, required=True
         )
         observed_at = _utc_datetime(row["observed_at"])
-        listed_price = Decimal(str(row["price_vnd"]))
+        effective_price = Decimal(str(row["price_vnd"]))
+        orig_raw = row.get("original_price_vnd")
+        listed_price = effective_price
+        if orig_raw is not None and not pd.isna(orig_raw):
+            orig_dec = Decimal(str(orig_raw))
+            if orig_dec > effective_price:
+                listed_price = orig_dec
         listing_key = (marketplace or "", external_id or "")
         history_date = observed_at.date()
         listing = listings_by_key.get(listing_key)
@@ -308,7 +314,7 @@ def persist_competitor_prices(
             listing.raw_title = title
             listing.extracted_model_code = extract_model(title) or None
             listing.listed_price = listed_price
-            listing.effective_price = listed_price
+            listing.effective_price = effective_price
             listing.sold_count = _optional_int(row.get("sold"))
             rating = row.get("rating")
             listing.rating = Decimal(str(rating)) if not pd.isna(rating) else None
@@ -325,13 +331,13 @@ def persist_competitor_prices(
             history = CompetitorPriceHistory(
                 competitor_price_id=listing.id,
                 recorded_date=history_date,
-                price=listed_price,
+                price=effective_price,
             )
             db.add(history)
             history_by_key[history_key] = history
             counts["history_rows_created"] += 1
         elif is_latest_observation:
-            history.price = listed_price
+            history.price = effective_price
             counts["history_rows_updated"] += 1
 
     db.flush()

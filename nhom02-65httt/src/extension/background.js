@@ -7,6 +7,7 @@ const DEFAULT_STATE = {
   apiBaseUrl: "http://localhost:8000/api/v1",
   token: null,
   user: null,
+  sessionExpired: false,
   erpSkus: [],
   capturedMap: {},
   syncedKeys: {},
@@ -84,8 +85,28 @@ async function loginToErp({ apiBaseUrl, email, password }) {
     apiBaseUrl: String(apiBaseUrl || DEFAULT_STATE.apiBaseUrl).replace(/\/+$/, ""),
     token: loginData.token,
     user: loginData.user || { email },
+    sessionExpired: false,
+    lastSyncSummary: null,
   });
-  return loadErpSkus();
+  const skus = await loadErpSkus();
+  const afterLogin = await getState();
+  const hasPending = Object.keys(afterLogin.capturedMap || {}).some(
+    (k) => !(afterLogin.syncedKeys && afterLogin.syncedKeys[k])
+  );
+  if (afterLogin.autoSync && hasPending) {
+    await syncUnsyncedItems(false).catch(() => {});
+  }
+  return skus;
+}
+
+async function handleAuthError(err) {
+  if (err && err.status === 401) {
+    await saveState({
+      token: null,
+      user: null,
+      sessionExpired: true,
+    });
+  }
 }
 
 async function loadErpSkus() {
@@ -93,9 +114,15 @@ async function loadErpSkus() {
   if (!state.token) {
     throw new Error("Cần đăng nhập ERP trước khi tải danh sách SKU.");
   }
-  const res = await apiRequest(state.apiBaseUrl, "/products?page=1&pageSize=100", {
-    token: state.token,
-  });
+  let res;
+  try {
+    res = await apiRequest(state.apiBaseUrl, "/products?page=1&pageSize=100", {
+      token: state.token,
+    });
+  } catch (err) {
+    await handleAuthError(err);
+    throw err;
+  }
   const skus = Array.isArray(res && res.data) ? res.data : [];
   const capturedMap = recomputeMatchesOnMap(state.capturedMap || {}, skus);
   await saveState({ erpSkus: skus, capturedMap });
@@ -253,13 +280,17 @@ async function syncUnsyncedItems(forceAll = false) {
     await saveState({ syncedKeys, lastSyncSummary: summary });
     return summary;
   } catch (err) {
+    await handleAuthError(err);
     const summary = {
       syncedAt: new Date().toISOString(),
       syncedCount: 0,
       rowsCreated,
       rowsUpdated,
       historyRowsCreated,
-      error: err.message || "Lỗi đồng bộ về ERP",
+      error:
+        err && err.status === 401
+          ? "Phiên đăng nhập đã hết hạn (401). Bấm 'Đăng nhập lại' để tiếp tục đẩy dữ liệu."
+          : err.message || "Lỗi đồng bộ về ERP",
     };
     await saveState({ lastSyncSummary: summary });
     throw err;
@@ -313,7 +344,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
         case "LOGOUT": {
-          await saveState({ token: null, user: null });
+          await saveState({ token: null, user: null, sessionExpired: false });
           sendResponse({ ok: true, state: await getState() });
           return;
         }

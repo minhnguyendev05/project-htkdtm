@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Search, Upload } from 'lucide-react';
+import { ExternalLink, Search, Upload } from 'lucide-react';
 import {
   Button,
   Card,
@@ -15,7 +15,7 @@ import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
 import { useAsync } from '@/hooks/useAsync';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { listCompetitorPrices } from '@/mocks/api';
-import { freshness, money, percent } from '@/lib/format';
+import { freshness, money, percent, quantity } from '@/lib/format';
 import type { CompetitorPrice } from '@/types/domain';
 
 export function CompetitorPricesPage() {
@@ -47,7 +47,37 @@ export function CompetitorPricesPage() {
       sortValue: (p) => p.skuCode,
       render: (p) => <span className="font-mono text-xs font-medium">{p.skuCode}</span>,
     },
-    { key: 'product', header: 'Sản phẩm', render: (p) => <span className="line-clamp-1">{p.productName}</span> },
+    {
+      key: 'product',
+      header: 'Sản phẩm',
+      render: (p) => (
+        <div className="min-w-0 max-w-sm">
+          {p.sourceUrl && p.sourceUrl.startsWith('https://') ? (
+            <a
+              href={p.sourceUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex max-w-sm items-center gap-1 truncate font-medium text-ink hover:text-primary hover:underline"
+              title={p.productName}
+            >
+              <span className="truncate">{p.productName}</span>
+              <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+            </a>
+          ) : (
+            <span className="line-clamp-1 font-medium text-ink" title={p.productName}>
+              {p.productName}
+            </span>
+          )}
+          {(p.soldCount != null || p.rating != null) ? (
+            <p className="text-[11px] text-muted">
+              {p.soldCount != null ? `Đã bán ${quantity(p.soldCount)}` : ''}
+              {p.soldCount != null && p.rating != null ? ' · ' : ''}
+              {p.rating != null ? `★ ${p.rating}` : ''}
+            </p>
+          ) : null}
+        </div>
+      ),
+    },
     { key: 'competitor', header: 'Đối thủ', render: (p) => <span className="text-muted">{p.competitorName}</span> },
     {
       key: 'market',
@@ -60,13 +90,13 @@ export function CompetitorPricesPage() {
       align: 'right',
       sortable: true,
       sortValue: (p) => p.listedPrice,
-      render: (p) => <span className="tnum">{money(p.listedPrice)}</span>,
+      render: (p) => <span className="tnum text-muted">{money(p.listedPrice)}</span>,
     },
     {
       key: 'effective',
       header: 'Giá hiệu lực',
       align: 'right',
-      render: (p) => <span className="tnum text-muted">{money(p.effectivePrice)}</span>,
+      render: (p) => <span className="tnum font-medium text-ink">{money(p.effectivePrice)}</span>,
     },
     {
       key: 'source',
@@ -104,7 +134,9 @@ export function CompetitorPricesPage() {
       header: 'Cờ',
       render: (p) =>
         p.isOutlier ? (
-          <StatusPill tone="warning">Outlier</StatusPill>
+          <StatusPill tone="danger">Outlier</StatusPill>
+        ) : p.fakeSaleWarning ? (
+          <StatusPill tone="warning">Giảm ≥50%</StatusPill>
         ) : (
           <span className="text-xs text-muted">—</span>
         ),
@@ -115,7 +147,7 @@ export function CompetitorPricesPage() {
     <>
       <PageHeader
         title="Theo dõi giá đối thủ"
-        description="Mỗi quan sát có nguồn, thời điểm và độ tin cậy. Stale/outlier luôn có nhãn chữ, không chỉ dựa vào màu."
+        description="Mỗi quan sát có nguồn, thời điểm, link sản phẩm và cờ tách biệt Outlier vs Giảm giá ≥50%."
         actions={
           <>
             <DemoBadge />
@@ -123,7 +155,7 @@ export function CompetitorPricesPage() {
               variant="secondary"
               size="sm"
               disabled
-              title="Chưa khả dụng trong bản demo — cần API import CSV"
+              title="Dùng Chrome Extension Price Clipper để đẩy trực tiếp từ trình duyệt"
             >
               <Upload className="size-4" aria-hidden="true" />
               Import CSV
@@ -158,8 +190,10 @@ export function CompetitorPricesPage() {
           >
             <option value="">Tất cả sàn</option>
             <option value="SHOPEE">Shopee</option>
-            <option value="TIKTOK_SHOP">TikTok Shop</option>
+            <option value="TIKI">Tiki</option>
             <option value="LAZADA">Lazada</option>
+            <option value="TIKTOK_SHOP">TikTok Shop</option>
+            <option value="WEBSITE">Website</option>
           </Select>
           <Select
             value={sourceType}
@@ -171,10 +205,11 @@ export function CompetitorPricesPage() {
             className="lg:w-44"
           >
             <option value="">Mọi nguồn</option>
-            <option value="DEMO">DEMO</option>
+            <option value="API">API</option>
+            <option value="PUBLIC_PAGE">Trang công khai</option>
             <option value="CSV">CSV</option>
             <option value="MANUAL">Nhập tay</option>
-            <option value="API">API</option>
+            <option value="DEMO">DEMO</option>
           </Select>
           <label className="flex items-center gap-2 whitespace-nowrap text-sm text-ink">
             <input
@@ -219,7 +254,7 @@ export function CompetitorPricesPage() {
       </Card>
 
       <p className="mt-3 text-xs text-muted">
-        Ngưỡng stale mặc định 24 giờ (BUSINESS_RULES §8). Không cộng giá voucher vào giá niêm yết.
+        Ngưỡng stale mặc định 24 giờ (BUSINESS_RULES §8). Giá gốc và giá hiệu lực được lưu tách biệt để phát hiện giảm giá ≥50%.
       </p>
     </>
   );
