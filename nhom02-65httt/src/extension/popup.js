@@ -103,7 +103,8 @@
     els.countShopee.textContent = String(values.filter((v) => v.platform === "shopee").length);
     els.countTiktok.textContent = String(values.filter((v) => v.platform === "tiktok_shop").length);
     els.countLazada.textContent = String(values.filter((v) => v.platform === "lazada").length);
-    els.syncNowBtn.disabled = !state.token || pending === 0;
+    els.syncNowBtn.disabled = !state.token || keys.length === 0;
+    els.syncNowBtn.textContent = pending > 0 ? "Đẩy vào ERP" : "Đồng bộ lại";
 
     const sum = state.lastSyncSummary;
     if (sum && (sum.error || sum.syncedCount > 0)) {
@@ -427,7 +428,10 @@
   els.syncNowBtn.addEventListener("click", async () => {
     els.syncNowBtn.disabled = true;
     try {
-      const res = await sendBg({ type: "SYNC_NOW" });
+      const hasPending = Object.keys(currentState?.capturedMap || {}).some(
+        (k) => !(currentState?.syncedKeys && currentState.syncedKeys[k])
+      );
+      const res = await sendBg({ type: hasPending ? "SYNC_NOW" : "FORCE_RESYNC_ALL" });
       renderAll(res.state);
     } catch (err) {
       els.syncBanner.classList.remove("hidden");

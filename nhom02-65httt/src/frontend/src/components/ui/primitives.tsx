@@ -300,8 +300,8 @@ export function KpiCard({
 /* ------------------------------------------------------------- SectionNote */
 export function DemoBadge() {
   return (
-    <StatusPill tone="info" className="uppercase tracking-wide">
-      DEMO
+    <StatusPill tone="success" className="uppercase tracking-wide">
+      LIVE API
     </StatusPill>
   );
 }

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { ExternalLink } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -96,7 +97,20 @@ export function BiAutomationPage() {
       <PageHeader
         title="BI · Hiệu suất tự động hoá"
         description="Tỷ lệ thành công, retry và lỗi theo chế độ. Tách bạch SIMULATED và LIVE."
-        actions={<DemoBadge />}
+        actions={
+          <>
+            <DemoBadge />
+            <a
+              href="http://localhost:8088"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-control)] border border-border bg-surface px-3 text-xs font-medium text-primary hover:bg-surface-subtle"
+            >
+              Mở Superset BI
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+            </a>
+          </>
+        }
       />
 
       <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -113,7 +127,7 @@ export function BiAutomationPage() {
           <option value="SIMULATED">Chỉ SIMULATED</option>
           <option value="LIVE">Chỉ LIVE</option>
         </Select>
-        <span>· Nguồn: fixture DEMO · không phải dữ liệu realtime</span>
+        <span>· Nguồn: PostgreSQL · Lịch sử thực thi đồng bộ giá</span>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

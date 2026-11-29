@@ -1,6 +1,10 @@
 import { useState } from 'react';
 import { Database, ExternalLink, Search, TriangleAlert } from 'lucide-react';
 import {
+  CompetitorDetailModal,
+  type CompetitorDetailItem,
+} from '@/components/competitors/CompetitorDetailModal';
+import {
   Card,
   KpiCard,
   ErrorState,
@@ -21,15 +25,48 @@ import {
 import { dateTime, money, percent, quantity } from '@/lib/format';
 import type { CollectedCompetitorPrice } from '@/mocks/collected';
 
+function toDetailItem(r: CollectedCompetitorPrice): CompetitorDetailItem {
+  return {
+    id: r.id,
+    title: r.productTitle,
+    marketplaceCode: r.marketplaceCode,
+    competitorName: r.sellerName,
+    externalItemId: r.externalProductId,
+    sourceUrl: r.url || null,
+    sourceType: r.sourceType,
+    sourceName: r.sourceName,
+    listedPrice: r.listedPrice,
+    effectivePrice: r.effectivePrice,
+    soldCount: r.soldCount,
+    rating: r.rating,
+    confidence: r.confidence,
+    skuCode: r.skuCode ?? null,
+    matchStatus: r.matchStatus ?? null,
+    verdict: r.verdict ?? null,
+    isOutlier: r.isOutlier,
+    fakeSaleWarning: Boolean(r.fakeSaleWarning),
+    observedAt: r.observedAt,
+  };
+}
+
 export function CompetitorCollectedPage() {
   const [term, setTerm] = useState('');
   const [categoryId, setCategoryId] = useState('');
+  const [matchStatus, setMatchStatus] = useState('');
   const [page, setPage] = useState(1);
+  const [detail, setDetail] = useState<CompetitorDetailItem | null>(null);
   const q = useDebouncedValue(term);
 
   const { data, loading, error, reload } = useAsync(
-    () => listCollectedCompetitorPrices({ q, categoryId: categoryId || undefined, page, pageSize: 12 }),
-    [q, categoryId, page],
+    () =>
+      listCollectedCompetitorPrices({
+        q,
+        categoryId: categoryId || undefined,
+        matchStatus: matchStatus || undefined,
+        page,
+        pageSize: 12,
+      }),
+    [q, categoryId, matchStatus, page],
   );
 
   const meta = collectedMeta();
@@ -39,25 +76,31 @@ export function CompetitorCollectedPage() {
   const columns: Column<CollectedCompetitorPrice>[] = [
     {
       key: 'title',
-      header: 'Sản phẩm',
+      header: 'Sản phẩm (bấm xem chi tiết)',
       render: (r) => (
         <div className="min-w-0 max-w-md">
-          {r.url && r.url.startsWith('https://') ? (
-            <a
-              href={r.url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex max-w-md items-center gap-1 truncate font-medium text-ink hover:text-primary hover:underline"
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setDetail(toDetailItem(r))}
+              className="truncate text-left font-medium text-ink hover:text-primary hover:underline"
               title={r.productTitle}
             >
-              <span className="truncate">{r.productTitle}</span>
-              <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
-            </a>
-          ) : (
-            <p className="truncate font-medium text-ink" title={r.productTitle}>
               {r.productTitle}
-            </p>
-          )}
+            </button>
+            {r.url && r.url.startsWith('https://') ? (
+              <a
+                href={r.url}
+                target="_blank"
+                rel="noreferrer"
+                className="shrink-0 text-muted hover:text-primary"
+                title="Mở trang sản phẩm trên sàn"
+                aria-label="Mở trang sản phẩm trên sàn"
+              >
+                <ExternalLink className="size-3" aria-hidden="true" />
+              </a>
+            ) : null}
+          </div>
           <p className="font-mono text-[11px] text-muted">
             {r.externalProductId} · {r.sourceName}
           </p>
@@ -154,7 +197,7 @@ export function CompetitorCollectedPage() {
     <>
       <PageHeader
         title="Dữ liệu đối thủ thu thập"
-        description="Dữ liệu thị trường thực tế từ nhiều sàn (Shopee, Tiki, Lazada, MemoryZone & Chrome Extension) lưu trong PostgreSQL."
+        description="Dữ liệu thị trường thực tế đa sàn (Shopee, Tiki, Lazada, MemoryZone & Chrome Extension). Bấm vào tên sản phẩm để xem đầy đủ thông số & lịch sử giá."
         actions={
           <>
             <StatusPill tone="neutral">LIVE POSTGRES</StatusPill>
@@ -201,7 +244,7 @@ export function CompetitorCollectedPage() {
               setPage(1);
             }}
             aria-label="Lọc theo sàn"
-            className="lg:w-56"
+            className="lg:w-48"
           >
             <option value="">Tất cả sàn</option>
             <option value="SHOPEE">Shopee</option>
@@ -209,6 +252,21 @@ export function CompetitorCollectedPage() {
             <option value="LAZADA">Lazada</option>
             <option value="TIKTOK_SHOP">TikTok Shop</option>
             <option value="WEBSITE">Website (MemoryZone)</option>
+          </Select>
+          <Select
+            value={matchStatus}
+            onChange={(e) => {
+              setMatchStatus(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Lọc theo trạng thái khớp SKU"
+            className="lg:w-48"
+          >
+            <option value="">Mọi trạng thái khớp</option>
+            <option value="AUTO_MATCHED">Khớp tự động</option>
+            <option value="MANUALLY_MATCHED">Đã duyệt tay</option>
+            <option value="NEEDS_REVIEW">Chờ duyệt SKU</option>
+            <option value="REJECTED">Chưa khớp SKU</option>
           </Select>
         </div>
 
@@ -239,6 +297,8 @@ export function CompetitorCollectedPage() {
           </p>
         ) : null}
       </Card>
+
+      <CompetitorDetailModal item={detail} onClose={() => setDetail(null)} onUpdated={reload} />
     </>
   );
 }

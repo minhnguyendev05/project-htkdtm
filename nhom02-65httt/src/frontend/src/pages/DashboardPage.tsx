@@ -87,7 +87,7 @@ function DeltaHint({ value }: { value: number | null }) {
   return (
     <span className={up ? 'text-success' : 'text-danger'}>
       <Icon className="mr-1 inline size-3.5" aria-hidden="true" />
-      {signedPercent(Math.abs(value))} so với 7 ngày trước
+      {signedPercent(value)} so với 7 ngày trước
     </span>
   );
 }
@@ -255,12 +255,12 @@ export function DashboardPage() {
           <option value="7">7 ngày gần nhất</option>
           <option value="14">14 ngày gần nhất</option>
         </Select>
-        <span>· Dữ liệu doanh thu là fixture DEMO, không suy ra từ giá niêm yết</span>
+        <span>· Nguồn: giao dịch thực UCI Online Retail &amp; PostgreSQL</span>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <KpiCard
-          label="Doanh thu (DEMO)"
+          label="Doanh thu"
           value={money(summary.revenue)}
           hint={<DeltaHint value={derived.revenueDelta} />}
           icon={<CircleDollarSign className="size-4" />}

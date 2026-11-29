@@ -145,7 +145,7 @@ function mapListing(raw: Record<string, unknown>): ChannelListing {
 
 function mapCompetitorPrice(raw: Record<string, unknown>): CompetitorPrice {
   const compName = String(raw.competitorName ?? '');
-  const rawTitle = String(raw.rawTitle ?? '').trim();
+  const rawTitle = raw.rawTitle ? String(raw.rawTitle).trim() : null;
   const baseName = String(raw.productName ?? '').trim();
   return {
     id: String(raw.id),
@@ -160,6 +160,8 @@ function mapCompetitorPrice(raw: Record<string, unknown>): CompetitorPrice {
     sourceType: (raw.sourceType as CompetitorPrice['sourceType']) ?? 'API',
     sourceName: String(raw.sourceName ?? ''),
     sourceUrl: (raw.sourceUrl as string | null) ?? null,
+    externalItemId: (raw.externalItemId as string | null) ?? null,
+    rawTitle,
     soldCount: nullableNum(raw.soldCount),
     rating: nullableNum(raw.rating),
     matchStatus: raw.matchStatus ? String(raw.matchStatus) : undefined,
@@ -396,6 +398,7 @@ export async function listCompetitorPrices(params: {
   q?: string;
   marketplace?: string;
   sourceType?: string;
+  matchStatus?: string;
   staleOnly?: boolean;
   page?: number;
   pageSize?: number;
@@ -406,6 +409,7 @@ export async function listCompetitorPrices(params: {
       q: params.q?.trim() || undefined,
       marketplaceCode: params.marketplace || undefined,
       sourceType: params.sourceType || undefined,
+      matchStatus: params.matchStatus || undefined,
       page: needsClientStale ? 1 : (params.page ?? 1),
       pageSize: needsClientStale ? 100 : (params.pageSize ?? 10),
     },
@@ -738,9 +742,50 @@ export function collectedStats(): CollectedStats {
   };
 }
 
+export interface CompetitorPriceHistoryPoint {
+  id: string;
+  recordedDate: string;
+  price: number;
+}
+
+export async function getCompetitorPriceHistory(
+  competitorPriceId: string,
+): Promise<CompetitorPriceHistoryPoint[]> {
+  const res = await apiRequest<Record<string, unknown>[]>(
+    `/competitor-prices/${competitorPriceId}/history`,
+    { params: { page: 1, pageSize: 100 } },
+  );
+  return res.data
+    .map((pt) => ({
+      id: String(pt.id),
+      recordedDate: String(pt.recordedDate),
+      price: num(pt.price),
+    }))
+    .sort((a, b) => a.recordedDate.localeCompare(b.recordedDate));
+}
+
+export async function reviewCompetitorMatch(
+  competitorPriceId: string,
+  body: { decision: 'APPROVE' | 'REJECT'; skuCode?: string; reason: string },
+): Promise<CompetitorPrice> {
+  const res = await apiRequest<Record<string, unknown>>(
+    `/competitor-prices/${competitorPriceId}/review`,
+    {
+      method: 'POST',
+      body: {
+        decision: body.decision,
+        skuCode: body.decision === 'APPROVE' ? body.skuCode : undefined,
+        reason: body.reason.trim(),
+      },
+    },
+  );
+  return mapCompetitorPrice(res.data);
+}
+
 export async function listCollectedCompetitorPrices(params: {
   q?: string;
   categoryId?: string;
+  matchStatus?: string;
   page?: number;
   pageSize?: number;
 }): Promise<Paged<CollectedCompetitorPrice>> {
@@ -750,6 +795,7 @@ export async function listCollectedCompetitorPrices(params: {
     params: {
       q: params.q?.trim() || undefined,
       marketplaceCode: params.categoryId || undefined,
+      matchStatus: params.matchStatus || undefined,
       page,
       pageSize,
     },

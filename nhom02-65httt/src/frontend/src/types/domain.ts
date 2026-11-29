@@ -120,6 +120,8 @@ export interface CompetitorPrice {
   sourceType: SourceType;
   sourceName: string;
   sourceUrl?: string | null;
+  externalItemId?: string | null;
+  rawTitle?: string | null;
   soldCount?: number | null;
   rating?: number | null;
   matchStatus?: string;

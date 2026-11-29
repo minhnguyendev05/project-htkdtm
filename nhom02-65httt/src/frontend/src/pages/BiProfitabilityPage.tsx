@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { ExternalLink } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -125,7 +126,20 @@ export function BiProfitabilityPage() {
       <PageHeader
         title="BI · Lợi nhuận"
         description="Lợi nhuận đóng góp ước tính theo cấu hình phí và giá vốn. Không phải lợi nhuận kế toán."
-        actions={<DemoBadge />}
+        actions={
+          <>
+            <DemoBadge />
+            <a
+              href="http://localhost:8088"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-control)] border border-border bg-surface px-3 text-xs font-medium text-primary hover:bg-surface-subtle"
+            >
+              Mở Superset BI
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+            </a>
+          </>
+        }
       />
 
       <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -141,11 +155,11 @@ export function BiProfitabilityPage() {
           <option value="7">7 ngày gần nhất</option>
           <option value="14">14 ngày gần nhất</option>
         </Select>
-        <span>· Nguồn: fixture DEMO Sales · không phải dữ liệu realtime</span>
+        <span>· Nguồn: PostgreSQL &amp; UCI Online Retail Sales</span>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        <KpiCard label="Doanh thu (DEMO Sales)" value={money(d.revenue)} />
+        <KpiCard label="Doanh thu (UCI Sales)" value={money(d.revenue)} />
         <KpiCard label="Lợi nhuận gộp ước tính" value={money(d.grossProfit)} />
         <KpiCard label="Lợi nhuận/đơn vị TB" value={money(avgProfitPerUnit)} />
         <KpiCard label="Biên lợi nhuận" value={percent(d.margin)} />
@@ -216,7 +230,7 @@ export function BiProfitabilityPage() {
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
         <Card className="xl:col-span-2">
-          <CardHeader title="Xu hướng doanh thu & lợi nhuận" subtitle={`${windowDays} ngày · DEMO Sales`} />
+          <CardHeader title="Xu hướng doanh thu & lợi nhuận" subtitle={`${windowDays} ngày · UCI Sales`} />
           <CardBody>
             <ChartLegend
               items={[

@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { ExternalLink } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -30,18 +31,25 @@ export function BiCompetitorsPage() {
   const { data, loading, error, reload } = useAsync(
     () =>
       Promise.all([
-        listCompetitorPrices({ pageSize: 100 }),
+        listCompetitorPrices({ matchStatus: 'AUTO_MATCHED', pageSize: 100 }),
+        listCompetitorPrices({ pageSize: 1 }),
         listProducts({ pageSize: 100 }),
-      ]).then(([cp, products]) => ({ cp: cp.data, products: products.data })),
+      ]).then(([cp, allMeta, products]) => ({
+        cp: cp.data,
+        totalObservations: allMeta.meta.total,
+        products: products.data,
+      })),
     [],
   );
 
   const gap = useMemo(() => {
     const priceBySku = new Map((data?.products ?? []).map((p) => [p.id, p.currentPrice]));
     return (data?.cp ?? [])
+      .filter((o) => !o.isOutlier)
       .map((o) => {
         const ours = priceBySku.get(o.skuId);
-        return ours ? ((ours - o.listedPrice) / o.listedPrice) * 100 : null;
+        const market = o.effectivePrice ?? o.listedPrice;
+        return ours && market > 0 ? ((ours - market) / market) * 100 : null;
       })
       .filter((v): v is number => v !== null);
   }, [data]);
@@ -88,12 +96,29 @@ export function BiCompetitorsPage() {
     <>
       <PageHeader
         title="BI · Đối thủ & Nguồn hàng"
-        description="Khoảng cách giá, phân bố chênh lệch và quan sát cũ cần làm mới."
-        actions={<DemoBadge />}
+        description="Khoảng cách giá (dựa trên giá hiệu lực sau lọc outlier) và quan sát cũ cần làm mới."
+        actions={
+          <>
+            <DemoBadge />
+            <a
+              href="http://localhost:8088"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-control)] border border-border bg-surface px-3 text-xs font-medium text-primary hover:bg-surface-subtle"
+            >
+              Mở Superset BI
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+            </a>
+          </>
+        }
       />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard label="Quan sát giá" value={String(data.cp.length)} />
+        <KpiCard
+          label="Tổng quan sát giá"
+          value={String(data.totalObservations)}
+          hint={`${data.cp.length} mẫu đã khớp gần nhất`}
+        />
         <KpiCard
           label="Chênh lệch TB so đối thủ"
           value={avgGap === null ? '—' : percent(avgGap, 1)}
@@ -143,8 +168,8 @@ export function BiCompetitorsPage() {
       </div>
 
       <p className="mt-3 text-xs text-muted">
-        Không dùng giá stale/outlier làm tín hiệu chính (BR-005). Giá voucher không gộp vào giá
-        niêm yết. Nguồn: fixture DEMO · không phải dữ liệu realtime.
+        Không dùng giá stale/outlier làm tín hiệu chính (BR-005). Giá gốc và giá hiệu lực được tách
+        riêng. Nguồn: PostgreSQL đa sàn &amp; Chrome Extension.
       </p>
     </>
   );

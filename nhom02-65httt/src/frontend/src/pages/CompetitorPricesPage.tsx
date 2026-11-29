@@ -1,6 +1,10 @@
 import { useState } from 'react';
 import { ExternalLink, Search, Upload } from 'lucide-react';
 import {
+  CompetitorDetailModal,
+  type CompetitorDetailItem,
+} from '@/components/competitors/CompetitorDetailModal';
+import {
   Button,
   Card,
   DemoBadge,
@@ -18,12 +22,38 @@ import { listCompetitorPrices } from '@/mocks/api';
 import { freshness, money, percent, quantity } from '@/lib/format';
 import type { CompetitorPrice } from '@/types/domain';
 
+function toDetailItem(p: CompetitorPrice): CompetitorDetailItem {
+  return {
+    id: p.id,
+    title: p.rawTitle || p.productName,
+    marketplaceCode: p.marketplaceCode,
+    competitorName: p.competitorName,
+    externalItemId: p.externalItemId || p.skuCode,
+    sourceUrl: p.sourceUrl ?? null,
+    sourceType: p.sourceType,
+    sourceName: p.sourceName,
+    listedPrice: p.listedPrice,
+    effectivePrice: p.effectivePrice,
+    soldCount: p.soldCount ?? null,
+    rating: p.rating ?? null,
+    confidence: p.confidence,
+    skuCode: p.skuCode,
+    matchStatus: p.matchStatus ?? null,
+    verdict: p.verdict ?? null,
+    isOutlier: p.isOutlier,
+    fakeSaleWarning: Boolean(p.fakeSaleWarning),
+    observedAt: p.observedAt,
+  };
+}
+
 export function CompetitorPricesPage() {
   const [term, setTerm] = useState('');
   const [marketplace, setMarketplace] = useState('');
   const [sourceType, setSourceType] = useState('');
+  const [matchStatus, setMatchStatus] = useState('');
   const [staleOnly, setStaleOnly] = useState(false);
   const [page, setPage] = useState(1);
+  const [detail, setDetail] = useState<CompetitorDetailItem | null>(null);
   const q = useDebouncedValue(term);
 
   const { data, loading, error, reload } = useAsync(
@@ -32,11 +62,12 @@ export function CompetitorPricesPage() {
         q,
         marketplace: marketplace || undefined,
         sourceType: sourceType || undefined,
+        matchStatus: matchStatus || undefined,
         staleOnly,
         page,
         pageSize: 10,
       }),
-    [q, marketplace, sourceType, staleOnly, page],
+    [q, marketplace, sourceType, matchStatus, staleOnly, page],
   );
 
   const columns: Column<CompetitorPrice>[] = [
@@ -49,25 +80,31 @@ export function CompetitorPricesPage() {
     },
     {
       key: 'product',
-      header: 'Sản phẩm',
+      header: 'Sản phẩm (bấm xem chi tiết)',
       render: (p) => (
         <div className="min-w-0 max-w-sm">
-          {p.sourceUrl && p.sourceUrl.startsWith('https://') ? (
-            <a
-              href={p.sourceUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex max-w-sm items-center gap-1 truncate font-medium text-ink hover:text-primary hover:underline"
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setDetail(toDetailItem(p))}
+              className="line-clamp-1 text-left font-medium text-ink hover:text-primary hover:underline"
               title={p.productName}
             >
-              <span className="truncate">{p.productName}</span>
-              <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
-            </a>
-          ) : (
-            <span className="line-clamp-1 font-medium text-ink" title={p.productName}>
               {p.productName}
-            </span>
-          )}
+            </button>
+            {p.sourceUrl && p.sourceUrl.startsWith('https://') ? (
+              <a
+                href={p.sourceUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="shrink-0 text-muted hover:text-primary"
+                title="Mở trang sản phẩm trên sàn"
+                aria-label="Mở trang sản phẩm trên sàn"
+              >
+                <ExternalLink className="size-3" aria-hidden="true" />
+              </a>
+            ) : null}
+          </div>
           {(p.soldCount != null || p.rating != null) ? (
             <p className="text-[11px] text-muted">
               {p.soldCount != null ? `Đã bán ${quantity(p.soldCount)}` : ''}
@@ -147,7 +184,7 @@ export function CompetitorPricesPage() {
     <>
       <PageHeader
         title="Theo dõi giá đối thủ"
-        description="Mỗi quan sát có nguồn, thời điểm, link sản phẩm và cờ tách biệt Outlier vs Giảm giá ≥50%."
+        description="Mỗi quan sát có nguồn, thời điểm, lịch sử giá theo ngày và cờ tách biệt Outlier vs Giảm giá ≥50%."
         actions={
           <>
             <DemoBadge />
@@ -186,7 +223,7 @@ export function CompetitorPricesPage() {
               setPage(1);
             }}
             aria-label="Lọc theo sàn"
-            className="lg:w-44"
+            className="lg:w-36"
           >
             <option value="">Tất cả sàn</option>
             <option value="SHOPEE">Shopee</option>
@@ -202,7 +239,7 @@ export function CompetitorPricesPage() {
               setPage(1);
             }}
             aria-label="Lọc theo nguồn dữ liệu"
-            className="lg:w-44"
+            className="lg:w-40"
           >
             <option value="">Mọi nguồn</option>
             <option value="API">API</option>
@@ -210,6 +247,21 @@ export function CompetitorPricesPage() {
             <option value="CSV">CSV</option>
             <option value="MANUAL">Nhập tay</option>
             <option value="DEMO">DEMO</option>
+          </Select>
+          <Select
+            value={matchStatus}
+            onChange={(e) => {
+              setMatchStatus(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Lọc theo trạng thái khớp"
+            className="lg:w-44"
+          >
+            <option value="">Mọi trạng thái khớp</option>
+            <option value="AUTO_MATCHED">Khớp tự động</option>
+            <option value="MANUALLY_MATCHED">Đã duyệt tay</option>
+            <option value="NEEDS_REVIEW">Chờ duyệt SKU</option>
+            <option value="REJECTED">Chưa khớp SKU</option>
           </Select>
           <label className="flex items-center gap-2 whitespace-nowrap text-sm text-ink">
             <input
@@ -254,8 +306,10 @@ export function CompetitorPricesPage() {
       </Card>
 
       <p className="mt-3 text-xs text-muted">
-        Ngưỡng stale mặc định 24 giờ (BUSINESS_RULES §8). Giá gốc và giá hiệu lực được lưu tách biệt để phát hiện giảm giá ≥50%.
+        Ngưỡng stale mặc định 24 giờ (BUSINESS_RULES §8). Bấm vào tên sản phẩm để xem toàn bộ thông số & biểu đồ lịch sử giá.
       </p>
+
+      <CompetitorDetailModal item={detail} onClose={() => setDetail(null)} onUpdated={reload} />
     </>
   );
 }
