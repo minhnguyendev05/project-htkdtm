@@ -1,0 +1,601 @@
+/* Passive bridge receiver + DOM/JSON-LD reader for Shopee, Lazada, and TikTok Shop. */
+(function () {
+  "use strict";
+
+  const H = globalThis.ErpClipperHelpers;
+  if (!H) return;
+
+  const platform = H.detectPlatformFromHost(window.location.hostname);
+  if (!platform) return;
+
+  const sentFingerprints = new Map();
+  let scanTimer = null;
+  let scrollTimer = null;
+  let lastScannedHref = window.location.href;
+
+  function showToast(addedCount, upgradedCount) {
+    if ((!addedCount && !upgradedCount) || !document.body) return;
+    let toast = document.getElementById("erp-clipper-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "erp-clipper-toast";
+      Object.assign(toast.style, {
+        position: "fixed",
+        right: "16px",
+        bottom: "16px",
+        zIndex: "2147483647",
+        background: "#0f766e",
+        color: "#ffffff",
+        fontFamily: "system-ui, -apple-system, Segoe UI, Roboto, sans-serif",
+        fontSize: "12px",
+        fontWeight: "600",
+        padding: "8px 12px",
+        borderRadius: "9999px",
+        boxShadow: "0 6px 20px rgba(15, 23, 42, 0.25)",
+        pointerEvents: "none",
+        opacity: "0",
+        transition: "opacity 0.2s ease",
+      });
+      document.body.appendChild(toast);
+    }
+    const msg =
+      addedCount > 0
+        ? `ERP Clipper: +${addedCount} sản phẩm (${platform.toUpperCase()})`
+        : `ERP Clipper: cập nhật ${upgradedCount} sp (${platform.toUpperCase()})`;
+    toast.textContent = msg;
+    toast.style.opacity = "1";
+    window.clearTimeout(toast._hideTimer);
+    toast._hideTimer = window.setTimeout(() => {
+      toast.style.opacity = "0";
+    }, 2600);
+  }
+
+  function itemFingerprint(item) {
+    return [
+      item.priceVnd,
+      item.priceMaxVnd ?? "",
+      item.originalPriceVnd ?? "",
+      item.sold ?? "",
+      item.ratingZeroConfirmed ? "0" : item.ratingStar ?? "",
+      item.shopRating ?? "",
+      item.shopName ?? "",
+      item.brand ?? "",
+      item.captureSource ?? "",
+    ].join("|");
+  }
+
+  function forwardItems(rawCandidates, forceResend = false) {
+    const dedupPage = new Map();
+    for (const raw of rawCandidates || []) {
+      const clean = H.sanitizeCapturedItem(raw);
+      if (!clean) continue;
+      const key = `${clean.platform}:${clean.itemId}`;
+      const prev = dedupPage.get(key);
+      if (!prev) {
+        dedupPage.set(key, clean);
+      } else {
+        // Merge preferring API over DOM and keeping non-empty metadata
+        const preferNew = clean.captureSource === "api" && prev.captureSource !== "api";
+        const ratingZero = Boolean(clean.ratingZeroConfirmed || prev.ratingZeroConfirmed);
+        dedupPage.set(key, {
+          ...prev,
+          ...(preferNew ? clean : {}),
+          sold: clean.sold ?? prev.sold,
+          ratingStar: ratingZero ? undefined : clean.ratingStar ?? prev.ratingStar,
+          ratingZeroConfirmed: ratingZero || undefined,
+          shopRating: clean.shopRating ?? prev.shopRating,
+          shopName: clean.shopName || prev.shopName,
+          brand: clean.brand || prev.brand,
+          originalPriceVnd: clean.originalPriceVnd ?? prev.originalPriceVnd,
+          priceMaxVnd: clean.priceMaxVnd ?? prev.priceMaxVnd,
+          hasVariants: clean.hasVariants || prev.hasVariants,
+          captureSource: preferNew ? clean.captureSource : prev.captureSource,
+        });
+      }
+    }
+
+    const toSend = [];
+    for (const [key, item] of dedupPage.entries()) {
+      const fp = itemFingerprint(item);
+      if (forceResend || sentFingerprints.get(key) !== fp) {
+        sentFingerprints.set(key, fp);
+        toSend.push(item);
+      }
+    }
+
+    if (toSend.length > 0) {
+      chrome.runtime.sendMessage({ type: "ITEMS_CAPTURED", items: toSend }, (resp) => {
+        if (chrome.runtime.lastError) return;
+        const added = resp && typeof resp.addedCount === "number" ? resp.addedCount : 0;
+        const upgraded = resp && typeof resp.updatedCount === "number" ? resp.updatedCount : 0;
+        if (added > 0 || upgraded > 0) showToast(added, upgraded);
+      });
+    }
+    return toSend.length;
+  }
+
+  // Receive passive MAIN-world JSON bridge events immediately at document_start
+  window.addEventListener("message", (event) => {
+    if (event.origin !== window.location.origin || !event.data) return;
+    if (event.data.source === "ERP_CLIPPER_BRIDGE" && Array.isArray(event.data.items)) {
+      forwardItems(event.data.items, false);
+    }
+  });
+  window.postMessage({ source: "ERP_CLIPPER_READY" }, window.location.origin);
+
+  function extractIdsFromUrl(urlStr) {
+    const str = String(urlStr || "");
+    if (platform === "shopee") {
+      let m = str.match(/-i\.(\d+)\.(\d+)/);
+      if (m) return { shopId: m[1], itemId: m[2] };
+      m = str.match(/\/product\/(\d+)\/(\d+)/);
+      if (m) return { shopId: m[1], itemId: m[2] };
+    } else if (platform === "lazada") {
+      const m = str.match(/-i(\d+)(?:-s(\d+))?/);
+      if (m) return { shopId: undefined, itemId: m[1] };
+    } else if (platform === "tiktok_shop") {
+      const m = str.match(/\/(?:view\/)?product\/(\d{8,})/);
+      if (m) return { shopId: undefined, itemId: m[1] };
+    }
+    return { shopId: undefined, itemId: undefined };
+  }
+
+  function extractJsonLdProducts() {
+    const results = [];
+    const scripts = document.querySelectorAll('script[type="application/ld+json"]');
+    for (const s of scripts) {
+      try {
+        const parsed = JSON.parse(s.textContent || "");
+        const nodes = Array.isArray(parsed)
+          ? parsed
+          : parsed && Array.isArray(parsed["@graph"])
+            ? parsed["@graph"]
+            : [parsed];
+        for (const node of nodes) {
+          if (!node || typeof node !== "object" || node["@type"] !== "Product") continue;
+          const offers = Array.isArray(node.offers) ? node.offers[0] : node.offers;
+          const price = offers ? H.parseVndPrice(offers.price || offers.lowPrice) : null;
+          const itemUrl = node.url || (offers && offers.url) || window.location.href;
+          const ids = extractIdsFromUrl(itemUrl);
+          const itemId =
+            (node.productID && String(node.productID)) ||
+            (node.sku && String(node.sku)) ||
+            ids.itemId;
+          if (node.name && price && itemId) {
+            const ratingVal =
+              node.aggregateRating && node.aggregateRating.ratingValue
+                ? H.parseRating(node.aggregateRating.ratingValue)
+                : undefined;
+            const brandName =
+              typeof node.brand === "string"
+                ? node.brand
+                : node.brand && node.brand.name
+                  ? node.brand.name
+                  : undefined;
+            const highPrice = offers ? H.parseVndPrice(offers.highPrice) : null;
+            const priceMaxVnd = highPrice && highPrice > price ? highPrice : undefined;
+            results.push({
+              platform,
+              itemId: String(itemId),
+              shopId: ids.shopId,
+              name: String(node.name),
+              priceVnd: price,
+              priceMaxVnd,
+              hasVariants: Boolean(priceMaxVnd),
+              ratingStar: ratingVal,
+              brand: brandName,
+              url: itemUrl,
+              captureSource: "jsonld",
+            });
+          }
+        }
+      } catch (_) {}
+    }
+    return results;
+  }
+
+  function extractNumberTokens(text) {
+    const matches = [];
+    const normalized = String(text || "").replace(/\s+/g, " ");
+    // Match VND numbers while skipping truncated values like "2.5...₫" or "920.0...₫"
+    const regex =
+      /(?:₫|đ)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,9})(?!\s*(?:\.\.\.|…))|(\d{1,3}(?:[.,]\d{3})+|\d{4,9})(?!\s*(?:\.\.\.|…))\s*(?:₫|đ|vnd)/gi;
+    let m;
+    while ((m = regex.exec(normalized)) !== null) {
+      const val = H.parseVndPrice(m[1] || m[2]);
+      if (val && !matches.includes(val)) matches.push(val);
+    }
+    return matches;
+  }
+
+  function findPricesInElement(el) {
+    if (!el) return { priceVnd: null, priceMaxVnd: undefined, originalPriceVnd: undefined };
+
+    let struckOriginal;
+    const strikeNodes = el.querySelectorAll(
+      'del, s, [style*="line-through"], [class*="line-through"], [class*="pdp-price_type_deleted"]'
+    );
+    for (const node of strikeNodes) {
+      const vals = extractNumberTokens(node.innerText || node.textContent || "");
+      if (vals.length > 0) {
+        struckOriginal = Math.max(...vals);
+        break;
+      }
+    }
+
+    // Also inspect computed CSS text-decoration-line for Shopee obfuscated strikethrough classes
+    if (!struckOriginal) {
+      const candidates = el.querySelectorAll("span, div");
+      let checked = 0;
+      for (const node of candidates) {
+        if (checked > 35) break;
+        if (node.children.length > 1) continue;
+        const txt = (node.innerText || node.textContent || "").trim();
+        if (!txt || txt.length > 24 || !/\d/.test(txt)) continue;
+        checked += 1;
+        try {
+          const deco = window.getComputedStyle(node).textDecorationLine || "";
+          if (deco.includes("line-through")) {
+            const vals = extractNumberTokens(txt);
+            if (vals.length > 0) {
+              struckOriginal = Math.max(...vals);
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    const text = (el.innerText || el.textContent || "").replace(/\s+/g, " ");
+    const allPrices = extractNumberTokens(text);
+    if (allPrices.length === 0) {
+      return { priceVnd: null, priceMaxVnd: undefined, originalPriceVnd: undefined };
+    }
+
+    const activePrices = struckOriginal
+      ? allPrices.filter((p) => p !== struckOriginal)
+      : allPrices;
+    const pool = activePrices.length > 0 ? activePrices : allPrices;
+    const sorted = [...pool].sort((a, b) => a - b);
+    const priceVnd = sorted[0];
+
+    const hasDiscountBadge = /(?:^|\s)-\s*\d{1,2}\s*%/.test(text);
+    const isRangeText = /(?:₫|đ)?\s*\d[\d.,]+\s*(?:[-–~])\s*(?:₫|đ)?\s*\d[\d.,]+/.test(text);
+
+    let priceMaxVnd;
+    let originalPriceVnd =
+      struckOriginal && struckOriginal > priceVnd ? struckOriginal : undefined;
+
+    if (!originalPriceVnd && hasDiscountBadge && sorted.length >= 2) {
+      // With a -XX% discount badge, higher price on the card is the original price
+      const candidateOrig = sorted[sorted.length - 1];
+      if (candidateOrig > priceVnd) originalPriceVnd = candidateOrig;
+    } else if (isRangeText && sorted.length >= 2 && sorted[sorted.length - 1] > priceVnd) {
+      priceMaxVnd = sorted[sorted.length - 1];
+    }
+
+    return {
+      priceVnd,
+      priceMaxVnd,
+      originalPriceVnd,
+      hasVariants: Boolean(priceMaxVnd),
+    };
+  }
+
+  function extractSoldFromText(text) {
+    if (!text) return undefined;
+    const normalized = String(text).replace(/\s+/g, " ");
+    let m = normalized.match(/(?:đã bán|sold)\s*:?\s*([\d.,]+\s*(?:k|tr|m)?\+?)/i);
+    if (m) return H.parseSoldCount(m[1]);
+    m = normalized.match(/([\d.,]+\s*(?:k|tr|m)?)\+?\s*(?:đã bán|sold)/i);
+    return m ? H.parseSoldCount(m[1]) : undefined;
+  }
+
+  function extractRatingFromElement(el) {
+    if (!el) return undefined;
+    const rawText = (el.innerText || el.textContent || "").replace(/\s+/g, " ");
+    if (/(?:no ratings yet|chưa có đánh giá|0\s*out of\s*5)/i.test(rawText)) {
+      return null;
+    }
+    // Strip shop ratings ("4.9 Shop Rating") and hardware versions ("Bluetooth 5.0", "USB 3.0")
+    const cleaned = rawText
+      .replace(/[1-5](?:[.,]\d+)?\s*(?:shop rating|đánh giá shop)/gi, " ")
+      .replace(/(?:bluetooth|bt|usb|hdmi|wifi|wi-fi|version|ver|pcie|gen)\s*\d+(?:\.\d+)?/gi, " ");
+    const match = cleaned.match(/(?:^|\s)([34]\.\d|5\.0)(?=\s|$|\n)/);
+    if (match) return H.parseRating(match[1]);
+    return undefined;
+  }
+
+  function extractShopRatingFromElement(el) {
+    if (!el) return undefined;
+    const rawText = (el.innerText || el.textContent || "").replace(/\s+/g, " ");
+    const match = rawText.match(/([1-5](?:[.,]\d+)?)\s*(?:shop rating|đánh giá shop)/i);
+    if (match) return H.parseRating(match[1]);
+    return undefined;
+  }
+
+  function extractShopeeCards() {
+    const items = [];
+    const anchors = document.querySelectorAll('a[href*="-i."], a[href*="/product/"]');
+    for (const a of anchors) {
+      const href = a.getAttribute("href") || "";
+      const absUrl = href.startsWith("http") ? href : `${window.location.origin}${href}`;
+      const ids = extractIdsFromUrl(absUrl);
+      if (!ids.itemId) continue;
+
+      const card = a.closest('[data-sqe="item"], li, .shopee-search-item-result__item') || a;
+      const priceInfo = findPricesInElement(card);
+      if (!priceInfo.priceVnd) continue;
+
+      let title = "";
+      const img = card.querySelector("img[alt]");
+      if (img && img.getAttribute("alt") && img.getAttribute("alt").trim().length >= 8) {
+        title = img.getAttribute("alt").trim();
+      } else {
+        const lines = (card.innerText || "")
+          .split("\n")
+          .map((l) => l.trim())
+          .filter(
+            (l) =>
+              l.length >= 10 &&
+              !/^(₫|đ|yêu thích|mall|đã bán|tài trợ|shop nổi bật|rẻ vô địch)/i.test(l)
+          );
+        if (lines.length > 0) title = lines[0];
+      }
+      if (!title) continue;
+
+      items.push({
+        platform: "shopee",
+        itemId: ids.itemId,
+        shopId: ids.shopId,
+        name: title,
+        ...priceInfo,
+        sold: extractSoldFromText(card.innerText || ""),
+        ratingStar: extractRatingFromElement(card),
+        shopRating: extractShopRatingFromElement(card),
+        url: absUrl,
+        captureSource: "dom",
+      });
+    }
+
+    const pageIds = extractIdsFromUrl(window.location.href);
+    if (pageIds.itemId) {
+      const h1 = document.querySelector("h1");
+      const metaTitle = document.querySelector('meta[property="og:title"]');
+      const title =
+        (h1 && h1.innerText.trim()) ||
+        (metaTitle && metaTitle.getAttribute("content")) ||
+        "";
+      const mainBox = document.querySelector("main") || document.body;
+      const priceInfo = findPricesInElement(mainBox);
+      if (title && priceInfo.priceVnd) {
+        items.push({
+          platform: "shopee",
+          itemId: pageIds.itemId,
+          shopId: pageIds.shopId,
+          name: title.replace(/\s*\|\s*Shopee Việt Nam$/i, "").trim(),
+          ...priceInfo,
+          sold: extractSoldFromText((mainBox && mainBox.innerText) || ""),
+          ratingStar: extractRatingFromElement(mainBox),
+          url: window.location.href,
+          captureSource: "dom",
+        });
+      }
+    }
+    return items;
+  }
+
+  function extractLazadaCards() {
+    const items = [];
+    const cards = document.querySelectorAll(
+      '[data-qa-locator="product-item"], a[href*="-i"][href*=".html"]'
+    );
+    for (const el of cards) {
+      const anchor = el.tagName === "A" ? el : el.querySelector('a[href*="-i"][href*=".html"]');
+      if (!anchor) continue;
+      const href = anchor.getAttribute("href") || "";
+      const absUrl = href.startsWith("//")
+        ? `https:${href}`
+        : href.startsWith("http")
+          ? href
+          : `${window.location.origin}${href}`;
+      const ids = extractIdsFromUrl(absUrl);
+      if (!ids.itemId) continue;
+
+      const priceInfo = findPricesInElement(el);
+      if (!priceInfo.priceVnd) continue;
+
+      const titleAttr = anchor.getAttribute("title");
+      const img = el.querySelector("img[alt]");
+      const title =
+        (titleAttr && titleAttr.trim()) ||
+        (img && img.getAttribute("alt") && img.getAttribute("alt").trim()) ||
+        (el.innerText || "").split("\n").find((l) => l.trim().length >= 10) ||
+        "";
+      if (!title) continue;
+
+      items.push({
+        platform: "lazada",
+        itemId: ids.itemId,
+        name: title.trim(),
+        ...priceInfo,
+        sold: extractSoldFromText(el.innerText || ""),
+        ratingStar: extractRatingFromElement(el),
+        url: absUrl,
+        captureSource: "dom",
+      });
+    }
+
+    const pageIds = extractIdsFromUrl(window.location.href);
+    if (pageIds.itemId) {
+      const h1 = document.querySelector("h1.pdp-mod-product-badge-title, h1");
+      const priceEl = document.querySelector(".pdp-price_type_normal, .pdp-product-price");
+      const origEl = document.querySelector(".pdp-price_type_deleted");
+      const sellerEl = document.querySelector(".seller-name__detail-name, .pdp-seller-info-pc a");
+      const priceVnd = priceEl ? H.parseVndPrice(priceEl.innerText) : null;
+      const origVnd = origEl ? H.parseVndPrice(origEl.innerText) : undefined;
+      if (h1 && priceVnd) {
+        items.push({
+          platform: "lazada",
+          itemId: pageIds.itemId,
+          name: h1.innerText.trim(),
+          priceVnd,
+          originalPriceVnd: origVnd && origVnd > priceVnd ? origVnd : undefined,
+          shopName: sellerEl ? sellerEl.innerText.trim() : undefined,
+          url: window.location.href,
+          captureSource: "dom",
+        });
+      }
+    }
+    return items;
+  }
+
+  function extractTikTokItems() {
+    const items = [];
+    const hydration = document.getElementById("__UNIVERSAL_DATA_FOR_REHYDRATION__");
+    if (hydration && hydration.textContent) {
+      try {
+        const rootObj = JSON.parse(hydration.textContent);
+        const queue = [rootObj];
+        let visited = 0;
+        while (queue.length > 0 && visited < 4000) {
+          const cur = queue.shift();
+          visited += 1;
+          if (!cur || typeof cur !== "object") continue;
+          if (Array.isArray(cur)) {
+            for (const v of cur) if (v && typeof v === "object") queue.push(v);
+            continue;
+          }
+          const pid = cur.product_id || cur.productId;
+          const pname = cur.title || cur.product_name;
+          const pprice =
+            (cur.price && (cur.price.sale_price || cur.price.min_price || cur.price.price)) ||
+            cur.sale_price ||
+            cur.min_price;
+          if (pid && pname && pprice) {
+            const eff = H.parseVndPrice(pprice);
+            if (eff) {
+              items.push({
+                platform: "tiktok_shop",
+                itemId: String(pid),
+                name: String(pname),
+                priceVnd: eff,
+                sold: H.parseSoldCount(cur.sold_count || cur.sales_count),
+                shopName:
+                  (cur.seller && (cur.seller.name || cur.seller.shop_name)) || cur.shop_name,
+                url: `https://shop.tiktok.com/view/product/${pid}`,
+                captureSource: "api",
+              });
+            }
+          }
+          for (const key of Object.keys(cur)) {
+            const val = cur[key];
+            if (val && typeof val === "object") queue.push(val);
+          }
+        }
+      } catch (_) {}
+    }
+
+    const anchors = document.querySelectorAll('a[href*="/view/product/"], a[href*="/product/"]');
+    for (const a of anchors) {
+      const href = a.getAttribute("href") || "";
+      const absUrl = href.startsWith("http") ? href : `${window.location.origin}${href}`;
+      const ids = extractIdsFromUrl(absUrl);
+      if (!ids.itemId) continue;
+
+      const card = a.closest("[data-e2e], article, section, li, div") || a;
+      const priceInfo = findPricesInElement(card);
+      if (!priceInfo.priceVnd) continue;
+
+      const lines = (card.innerText || "")
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l.length >= 8 && !/^(₫|đ|\d|đã bán)/i.test(l));
+      const title = lines[0] || "";
+      if (!title) continue;
+
+      items.push({
+        platform: "tiktok_shop",
+        itemId: ids.itemId,
+        name: title,
+        ...priceInfo,
+        sold: extractSoldFromText(card.innerText || ""),
+        ratingStar: extractRatingFromElement(card),
+        shopRating: extractShopRatingFromElement(card),
+        url: absUrl,
+        captureSource: "dom",
+      });
+    }
+
+    const pageIds = extractIdsFromUrl(window.location.href);
+    if (pageIds.itemId) {
+      const h1 = document.querySelector("h1");
+      const priceInfo = findPricesInElement(document.body);
+      if (h1 && priceInfo.priceVnd) {
+        items.push({
+          platform: "tiktok_shop",
+          itemId: pageIds.itemId,
+          name: h1.innerText.trim(),
+          ...priceInfo,
+          sold: extractSoldFromText(document.body.innerText || ""),
+          url: window.location.href,
+          captureSource: "dom",
+        });
+      }
+    }
+    return items;
+  }
+
+  function runDomScan(forceResend = false) {
+    if (!document.body) return 0;
+    const rawCandidates = [...extractJsonLdProducts()];
+    if (platform === "shopee") rawCandidates.push(...extractShopeeCards());
+    else if (platform === "lazada") rawCandidates.push(...extractLazadaCards());
+    else if (platform === "tiktok_shop") rawCandidates.push(...extractTikTokItems());
+    return forwardItems(rawCandidates, forceResend);
+  }
+
+  function scheduleDomScan() {
+    if (window.location.href !== lastScannedHref) {
+      lastScannedHref = window.location.href;
+    }
+    window.clearTimeout(scanTimer);
+    scanTimer = window.setTimeout(() => runDomScan(false), 600);
+  }
+
+  function initDomObservers() {
+    window.postMessage({ source: "ERP_CLIPPER_READY" }, window.location.origin);
+    window.setTimeout(() => runDomScan(false), 900);
+    if (document.body) {
+      const observer = new MutationObserver(() => scheduleDomScan());
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+    window.addEventListener(
+      "scroll",
+      () => {
+        if (scrollTimer) return;
+        scrollTimer = window.setTimeout(() => {
+          scrollTimer = null;
+          runDomScan(false);
+        }, 600);
+      },
+      { passive: true }
+    );
+  }
+
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg && msg.type === "SCAN_NOW") {
+      window.postMessage({ source: "ERP_CLIPPER_READY" }, window.location.origin);
+      const count = runDomScan(true);
+      sendResponse({ ok: true, count });
+      return true;
+    }
+    return false;
+  });
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initDomObservers, { once: true });
+  } else {
+    initDomObservers();
+  }
+})();

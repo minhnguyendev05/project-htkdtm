@@ -8,7 +8,7 @@
 
 export interface CollectedCompetitorPrice {
   id: string;
-  marketplaceCode: 'TIKTOK_SHOP';
+  marketplaceCode: string;
   categoryId: string;
   categoryName: string;
   externalProductId: string;
@@ -23,12 +23,17 @@ export interface CollectedCompetitorPrice {
   discountPercent: number | null;
   isPromotional: boolean;
   rating: number | null;
+  shopRating?: number | null;
   reviewCount: number;
-  soldCount: number;
+  soldCount: number | null;
   skuCount: number;
+  skuCode?: string | null;
+  matchStatus?: string;
+  fakeSaleWarning?: boolean;
+  verdict?: string | null;
   isOutlier: boolean;
   observedAt: string;
-  sourceType: 'API';
+  sourceType: string;
   sourceName: string;
   confidence: number;
 }

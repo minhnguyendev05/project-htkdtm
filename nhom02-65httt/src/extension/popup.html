@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ERP Smart Pricing — Price Clipper</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-title">ERP Price Clipper <span class="ver">v1.1.5</span></div>
+      <div class="brand-sub" id="authStatusText">Chưa kết nối ERP</div>
+    </div>
+    <div class="topbar-actions">
+      <label class="toggle" title="Tự động đẩy dữ liệu vừa lướt vào FastAPI ERP">
+        <input type="checkbox" id="autoSyncToggle" checked />
+        <span>Auto-Sync</span>
+      </label>
+      <button id="logoutBtn" class="btn btn-ghost hidden" title="Đăng xuất">Thoát</button>
+    </div>
+  </header>
+
+  <section id="loginPanel" class="card login-card">
+    <div class="card-title">Kết nối hệ thống ERP Smart Pricing</div>
+    <label class="field">
+      <span>API Backend</span>
+      <input type="text" id="apiBaseUrlInput" value="http://localhost:8000/api/v1" />
+    </label>
+    <div class="grid-2">
+      <label class="field">
+        <span>Email</span>
+        <input type="email" id="emailInput" value="admin@erp.demo" />
+      </label>
+      <label class="field">
+        <span>Mật khẩu</span>
+        <input type="password" id="passwordInput" value="demo1234" />
+      </label>
+    </div>
+    <button id="loginBtn" class="btn btn-primary full-width">Kết nối &amp; Tải 65 SKU gợi ý</button>
+    <div id="loginError" class="error-text hidden"></div>
+  </section>
+
+  <section class="stats-strip">
+    <div class="stat-box">
+      <div class="stat-val" id="statCaptured">0</div>
+      <div class="stat-lbl">Đã bắt</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-val text-teal" id="statSynced">0</div>
+      <div class="stat-lbl">Đã đẩy ERP</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-val text-amber" id="statPending">0</div>
+      <div class="stat-lbl">Chờ đẩy</div>
+    </div>
+  </section>
+  <div id="syncBanner" class="sync-banner hidden"></div>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="skus">Gợi ý tìm kiếm (<span id="skuTabCount">0</span>)</button>
+    <button class="tab-btn" data-tab="captured">Dữ liệu đã bắt (<span id="capturedTabCount">0</span>)</button>
+  </nav>
+
+  <main id="tabSkus" class="tab-panel active">
+    <div class="controls">
+      <div class="row">
+        <select id="categoryFilter">
+          <option value="">Tất cả danh mục</option>
+        </select>
+        <button id="reloadSkusBtn" class="btn btn-secondary" title="Tải lại danh sách SKU từ ERP">Làm mới</button>
+      </div>
+      <div class="row">
+        <input type="text" id="skuSearchInput" placeholder="Tìm tên SKU, mã model, thương hiệu..." />
+      </div>
+      <div class="row next-bar">
+        <select id="nextPlatformSelect">
+          <option value="shopee">Shopee</option>
+          <option value="tiktok_shop">TikTok Shop</option>
+          <option value="lazada">Lazada</option>
+        </select>
+        <button id="openNextSkuBtn" class="btn btn-primary">Mở SKU tiếp theo chưa duyệt</button>
+      </div>
+    </div>
+    <div id="skuList" class="list"></div>
+  </main>
+
+  <main id="tabCaptured" class="tab-panel">
+    <div class="controls">
+      <div class="row action-row">
+        <button id="scanNowBtn" class="btn btn-secondary">Quét tab này</button>
+        <button id="syncNowBtn" class="btn btn-primary">Đẩy vào ERP</button>
+        <button id="exportJsonBtn" class="btn btn-secondary">Xuất JSON</button>
+        <button id="clearBtn" class="btn btn-danger">Xóa</button>
+      </div>
+      <div class="filter-pills">
+        <button class="pill active" data-platform="">Tất cả (<span id="countAll">0</span>)</button>
+        <button class="pill" data-platform="shopee">Shopee (<span id="countShopee">0</span>)</button>
+        <button class="pill" data-platform="tiktok_shop">TikTok (<span id="countTiktok">0</span>)</button>
+        <button class="pill" data-platform="lazada">Lazada (<span id="countLazada">0</span>)</button>
+        <button class="pill" id="matchedOnlyPill" title="Chỉ xem sản phẩm khớp SKU ERP">Khớp SKU</button>
+      </div>
+    </div>
+    <div id="capturedList" class="list"></div>
+  </main>
+
+  <script src="helpers.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

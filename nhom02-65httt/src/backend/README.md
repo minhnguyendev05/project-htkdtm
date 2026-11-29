@@ -24,21 +24,22 @@ Khi kết nối tới PostgreSQL cục bộ hoặc container:
 ```powershell
 # Đảm bảo đã có biến môi trường DATABASE_URL, JWT_SECRET_KEY, SEED_DEFAULT_PASSWORD
 .venv\Scripts\python -m alembic upgrade head
-.venv\Scripts\python -m app.scripts.seed_users
+.venv\Scripts\python -m app.scripts.seed_demo_data
 .venv\Scripts\uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 Tài liệu Swagger UI: `http://localhost:8000/docs`.
 
-## 2. Chạy qua Docker Compose
+## 2. Chạy qua Docker Compose (Đầy đủ 7 dịch vụ)
 
 Tại thư mục `nhom02-65httt/`:
 
 ```bash
-cp .env.example .env
-docker compose up -d --build postgres redis backend celery_worker celery_beat
-docker compose exec backend python -m app.scripts.seed_users
+cp .env.example .env   # Tuỳ chọn; nếu bỏ qua, Compose dùng giá trị dev mặc định
+docker compose up -d --build
 ```
+
+Container `backend` tự động chạy `alembic upgrade head` và `python -m app.scripts.seed_demo_data` khi khởi động; container `superset` tự chạy `bootstrap_superset.py` sau khi backend healthy để khởi tạo 3 dashboard BI.
 
 ## 3. Quy ước API (Contract với Frontend)
 
@@ -102,13 +103,18 @@ Mọi endpoint dưới prefix `/api/v1` tuân thủ thống nhất:
   - `POST /auth/login`, `GET /auth/me`
   - `GET /users`, `POST /users`, `PATCH /users/{user_id}`
   - `GET /audit-logs` (`AUDIT_READ`)
-  - `GET /channels`, `GET /channel-fees`, `POST /channels/{channel_id}/test-connection`
+  - `GET/POST /categories`, `PATCH /categories/{category_id}`
+  - `GET/POST /suppliers`, `PATCH /suppliers/{supplier_id}`
+  - `GET/POST /products`, `GET/PATCH /products/{product_id}`, `PATCH /products/{product_id}/costs`
+  - `GET /inventory`, `PATCH /inventory/{product_id}`
+  - `GET /channels`, `GET /channel-fees`, `POST /channels/{channel_id}/test-connection`, `GET/POST /channel-listings`, `PATCH /channel-listings/{listing_id}`
   - `GET /dashboard` (`BI_READ`)
-  - `GET /competitor-prices` (`COMPETITOR_READ`), lọc theo SKU, marketplace và trạng thái khớp
-  - `GET /competitor-prices/{competitor_price_id}/history` (`COMPETITOR_READ`)
-  - `POST /crawler/run` (`COMPETITOR_WRITE`), enqueue adapter được cho phép vào Celery
-  - `POST /crawler/ingest-cdp` (`COMPETITOR_WRITE`), chuẩn hóa structured capture của Chrome CDP và nạp vào schema chuẩn
-  - `POST /competitor-prices/{competitor_price_id}/review` (`COMPETITOR_WRITE`), duyệt/từ chối match `NEEDS_REVIEW`, có audit log
+  - `GET /competitors`, `GET /competitor-prices`, `GET /competitor-prices/{competitor_price_id}/history` (`COMPETITOR_READ`)
+  - `POST /crawler/run`, `POST /crawler/ingest-cdp`, `POST /competitor-prices/{competitor_price_id}/review` (`COMPETITOR_WRITE`)
+  - `GET/POST /pricing-rules`, `GET/PATCH /pricing-rules/{rule_id}`, `POST /pricing-rules/{rule_id}/status`
+  - `POST /pricing/preview`, `POST /pricing/run`, `POST /pricing/simulate`, `GET /pricing/evaluations`
+  - `GET /pricing/model-runs`, `POST /pricing/model-runs/train`, `GET /pricing/model-runs/summary`
+  - `GET /recommendations`, `GET /recommendations/{id}`, `POST /recommendations/{id}/{submit|approve|reject}`
   - `GET /executions`, `POST /executions`, `POST /executions/from-recommendation/{recommendation_id}`, `POST /executions/{execution_id}/retry`, `POST /executions/{execution_id}/cancel`
 
 - **Celery tasks:**

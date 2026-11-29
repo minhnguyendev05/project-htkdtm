@@ -1,14 +1,12 @@
 /*
- * Mock API layer — DEMO only.
- * Proxy shape matches API_SPEC.md envelopes so swapping to FastAPI later is a
- * single-file change. Never import `mocks/data` from components.
- *
- * The pricing run below is a deterministic rule-based implementation of
- * AI_PRICING §5/§8 (floor, anchor, clamp, round) so the demo shows the same
- * numbers the backend will produce. It is still DEMO data, not live pricing.
+ * Live API adapter layer replacing static demo mocks with real FastAPI /api/v1 calls.
+ * Preserves the exact exported signatures consumed across frontend pages.
  */
+
+import { apiRequest, nullableNum, num } from '@/lib/http';
 import type {
   AuditLog,
+  Category,
   Channel,
   ChannelFee,
   ChannelListing,
@@ -18,6 +16,7 @@ import type {
   ExecutionRun,
   Explanation,
   InventoryBalance,
+  PageMeta,
   Paged,
   PricingJob,
   PricingRule,
@@ -28,58 +27,171 @@ import type {
   User,
 } from '@/types/domain';
 import {
-  AUDIT_LOGS,
-  CHANNEL_FEES,
-  CHANNEL_LISTINGS,
-  CHANNELS,
-  COMPETITORS,
-  COMPETITOR_PRICES,
-  DASHBOARD,
-  DEMO_USERS,
-  EXECUTIONS,
-  INVENTORY,
-  PRICING_JOBS,
-  PRICING_RULES,
-  PRICING_SCHEDULES,
-  PRODUCTS,
-  RECOMMENDATIONS,
-  SUPPLIERS,
-} from './data';
-import {
   COLLECTED_COMPETITOR_META,
-  COLLECTED_COMPETITOR_PRICES,
   type CollectedCompetitorPrice,
   type CollectedMeta,
 } from './collected';
-
-const clone = <T>(v: T): T => structuredClone(v);
-const wait = (ms = 320) => new Promise((r) => setTimeout(r, ms));
-const EMPTY_DEMO = import.meta.env.VITE_EMPTY_DEMO !== 'false';
 
 /** BUSINESS_RULES §5 — retry is bounded, default 3. */
 export const MAX_ATTEMPTS = 3;
 /** BUSINESS_RULES §6 — no automatic change larger than 20% without review. */
 export const MAX_PRICE_CHANGE_PCT = 0.2;
 const COMPETITOR_MAX_AGE_HOURS = 24;
-const PRICE_INCREMENT = 1000;
 
-let recommendations = EMPTY_DEMO ? [] : clone(RECOMMENDATIONS);
-let rules = EMPTY_DEMO ? [] : clone(PRICING_RULES);
-let executions = EMPTY_DEMO ? [] : clone(EXECUTIONS);
-let jobs = EMPTY_DEMO ? [] : clone(PRICING_JOBS);
-
-function paginate<T>(items: T[], page = 1, pageSize = 10): Paged<T> {
-  const total = items.length;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const safePage = Math.min(Math.max(1, page), totalPages);
-  const start = (safePage - 1) * pageSize;
+function defaultMeta(total = 0, page = 1, pageSize = 10): PageMeta {
   return {
-    data: items.slice(start, start + pageSize),
-    meta: { page: safePage, pageSize, total, totalPages },
+    page,
+    pageSize,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
   };
 }
 
-const roundUpTo = (value: number, step: number) => Math.ceil(value / step) * step;
+function paginateLocal<T>(items: T[], page = 1, pageSize = 10): Paged<T> {
+  const total = items.length;
+  const meta = defaultMeta(total, page, pageSize);
+  const safePage = Math.min(Math.max(1, page), meta.totalPages);
+  const start = (safePage - 1) * pageSize;
+  return {
+    data: items.slice(start, start + pageSize),
+    meta: { ...meta, page: safePage },
+  };
+}
+
+function mapProduct(raw: Record<string, unknown>): Product {
+  const cb = (raw.costBreakdown as Record<string, unknown> | undefined) ?? {};
+  return {
+    id: String(raw.id),
+    skuCode: String(raw.skuCode),
+    name: String(raw.name),
+    variantName: (raw.variantName as string | null) ?? null,
+    categoryId: String(raw.categoryId),
+    categoryName: String(raw.categoryName ?? ''),
+    unit: String(raw.unit ?? 'Cái'),
+    currentPrice: num(raw.currentPrice),
+    unitCost: num(raw.unitCost),
+    costBreakdown: {
+      purchase: num(cb.purchase),
+      inbound: num(cb.inbound),
+      packaging: num(cb.packaging),
+      other: num(cb.other),
+    },
+    supplierId: (raw.supplierId as string | null) ?? null,
+    supplierName: (raw.supplierName as string | null) ?? null,
+    availableQty: nullableNum(raw.availableQty),
+    status: (raw.status as Product['status']) ?? 'ACTIVE',
+    updatedAt: String(raw.updatedAt ?? ''),
+  };
+}
+
+function mapRecommendation(raw: Record<string, unknown>): Recommendation {
+  const rawExp = (raw.explanation as Record<string, unknown> | undefined) ?? {};
+  const rawConstraints = (rawExp.constraints as Record<string, unknown> | undefined) ?? {};
+  const explanation: Explanation = {
+    summary: String(rawExp.summary ?? ''),
+    factors: Array.isArray(rawExp.factors)
+      ? (rawExp.factors as Explanation['factors'])
+      : [],
+    constraints: {
+      floorPassed: Boolean(rawConstraints.floorPassed ?? true),
+      maxChangePassed: Boolean(rawConstraints.maxChangePassed ?? true),
+      competitorFresh: Boolean(rawConstraints.competitorFresh ?? false),
+    },
+    dataQuality: (rawExp.dataQuality as Explanation['dataQuality']) ?? 'MEDIUM',
+  };
+
+  return {
+    id: String(raw.id),
+    skuId: String(raw.skuId),
+    skuCode: String(raw.skuCode),
+    productName: String(raw.productName),
+    channelId: String(raw.channelId),
+    channelName: String(raw.channelName),
+    status: raw.status as Recommendation['status'],
+    currentPrice: num(raw.currentPrice),
+    floorPrice: num(raw.floorPrice),
+    recommendedPrice: num(raw.recommendedPrice),
+    expectedProfitPerUnit: num(raw.expectedProfitPerUnit),
+    expectedMargin: num(raw.expectedMargin),
+    unitCost: num(raw.unitCost),
+    channelFeeRate: num(raw.channelFeeRate),
+    competitorMedian: nullableNum(raw.competitorMedian),
+    targetMargin: num(raw.targetMargin),
+    dataQuality: (raw.dataQuality as Recommendation['dataQuality']) ?? 'MEDIUM',
+    algorithmType: (raw.algorithmType as Recommendation['algorithmType']) ?? 'RULE_BASED',
+    algorithmVersion: String(raw.algorithmVersion ?? ''),
+    explanation,
+    createdBy: String(raw.createdBy ?? ''),
+    createdAt: String(raw.createdAt ?? ''),
+    expiresAt: String(raw.expiresAt ?? ''),
+  };
+}
+
+function mapListing(raw: Record<string, unknown>): ChannelListing {
+  return {
+    id: String(raw.id),
+    skuId: String(raw.skuId),
+    skuCode: String(raw.skuCode),
+    productName: String(raw.productName),
+    channelId: String(raw.channelId),
+    channelName: String(raw.channelName),
+    externalListingId: String(raw.externalListingId),
+    externalSku: String(raw.externalSku),
+    currentPrice: num(raw.currentPrice),
+    syncStatus: raw.syncStatus as ChannelListing['syncStatus'],
+    lastSyncedAt: (raw.lastSyncedAt as string | null) ?? null,
+  };
+}
+
+function mapCompetitorPrice(raw: Record<string, unknown>): CompetitorPrice {
+  const compName = String(raw.competitorName ?? '');
+  const rawTitle = raw.rawTitle ? String(raw.rawTitle).trim() : null;
+  const baseName = String(raw.productName ?? '').trim();
+  return {
+    id: String(raw.id),
+    skuId: String(raw.productId ?? ''),
+    skuCode: raw.skuCode ? String(raw.skuCode) : '—',
+    productName: rawTitle || baseName,
+    competitorId: compName,
+    competitorName: compName,
+    marketplaceCode: String(raw.marketplaceCode ?? ''),
+    listedPrice: num(raw.listedPrice),
+    effectivePrice: nullableNum(raw.effectivePrice),
+    sourceType: (raw.sourceType as CompetitorPrice['sourceType']) ?? 'API',
+    sourceName: String(raw.sourceName ?? ''),
+    sourceUrl: (raw.sourceUrl as string | null) ?? null,
+    externalItemId: (raw.externalItemId as string | null) ?? null,
+    rawTitle,
+    soldCount: nullableNum(raw.soldCount),
+    rating: nullableNum(raw.rating),
+    shopRating: nullableNum(raw.shopRating),
+    matchStatus: raw.matchStatus ? String(raw.matchStatus) : undefined,
+    fakeSaleWarning: Boolean(raw.fakeSaleWarning),
+    verdict: (raw.verdict as string | null) ?? null,
+    observedAt: String(raw.observedAt ?? ''),
+    confidence: num(raw.confidence, 1),
+    isOutlier: Boolean(raw.isOutlier),
+  };
+}
+
+function mapExecution(raw: Record<string, unknown>): ExecutionRun {
+  return {
+    id: String(raw.id),
+    skuCode: String(raw.skuCode),
+    channelName: String(raw.channelName),
+    mode: (raw.mode as ExecutionRun['mode']) ?? 'SIMULATED',
+    requestedPrice: num(raw.requestedPrice),
+    previousPrice: num(raw.previousPrice),
+    status: raw.status as ExecutionRun['status'],
+    attempts: num(raw.attempts, 1),
+    errorCode: (raw.errorCode as string | null) ?? null,
+    idempotencyKey: String(raw.idempotencyKey),
+    createdAt: String(raw.createdAt ?? ''),
+    updatedAt: String(raw.updatedAt ?? ''),
+  };
+}
+
+/* --- Auth ---------------------------------------------------------------- */
 
 export interface LoginResult {
   user: User;
@@ -87,36 +199,60 @@ export interface LoginResult {
 }
 
 export async function login(email: string, password: string): Promise<LoginResult> {
-  await wait(420);
-  const found = DEMO_USERS.find(
-    (u) => u.email.toLowerCase() === email.trim().toLowerCase(),
-  );
-  // Password is checked before the account status so the message never
-  // reveals whether an email exists (UI-01).
-  if (!found || found.password !== password) {
-    throw new Error('Email hoặc mật khẩu không đúng.');
-  }
-  if (!found.isActive) throw new Error('Tài khoản đã bị vô hiệu hóa.');
-  const { password: _pw, ...user } = found;
-  return { user: clone(user), token: `demo.${found.id}` };
+  const res = await apiRequest<{ token: string; user: User }>('/auth/login', {
+    method: 'POST',
+    auth: false,
+    body: { email: email.trim(), password },
+  });
+  return {
+    token: res.data.token,
+    user: res.data.user,
+  };
 }
 
+/* --- Dashboard ----------------------------------------------------------- */
+
 export async function getDashboard(): Promise<DashboardSummary> {
-  await wait();
-  if (EMPTY_DEMO) {
-    return clone({
-      revenue: 0,
-      grossProfit: 0,
-      margin: 0,
-      skusBelowFloor: 0,
-      lowStockCount: 0,
-      pendingApprovals: 0,
-      revenueTrend: [],
-      profitByChannel: [],
-      priceVsCompetitor: [],
-    });
-  }
-  return clone(DASHBOARD);
+  const res = await apiRequest<Record<string, unknown>>('/dashboard');
+  const d = res.data;
+  const trend = Array.isArray(d.revenueTrend)
+    ? (d.revenueTrend as Record<string, unknown>[]).map((pt) => ({
+        date: String(pt.date),
+        revenue: num(pt.revenue),
+        profit: num(pt.profit),
+      }))
+    : [];
+  const byChannel = Array.isArray(d.profitByChannel)
+    ? (d.profitByChannel as Record<string, unknown>[]).map((c) => ({
+        channel: String(c.channel),
+        profit: num(c.profit),
+      }))
+    : [];
+  const vsComp = Array.isArray(d.priceVsCompetitor)
+    ? (d.priceVsCompetitor as Record<string, unknown>[]).map((b) => ({
+        bucket: String(b.bucket),
+        count: num(b.count),
+      }))
+    : [];
+
+  return {
+    revenue: num(d.revenue),
+    grossProfit: num(d.grossProfit),
+    margin: num(d.margin),
+    skusBelowFloor: num(d.skusBelowFloor),
+    lowStockCount: num(d.lowStockCount),
+    pendingApprovals: num(d.pendingApprovals),
+    revenueTrend: trend,
+    profitByChannel: byChannel,
+    priceVsCompetitor: vsComp,
+  };
+}
+
+/* --- ERP Catalog --------------------------------------------------------- */
+
+export async function listCategories(): Promise<Category[]> {
+  const res = await apiRequest<Category[]>('/categories');
+  return res.data;
 }
 
 export async function listProducts(params: {
@@ -127,16 +263,20 @@ export async function listProducts(params: {
   page?: number;
   pageSize?: number;
 }): Promise<Paged<Product>> {
-  await wait();
-  const q = params.q?.trim().toLowerCase() ?? '';
-  const items = (EMPTY_DEMO ? [] : PRODUCTS).filter((p) => {
-    if (q && !`${p.skuCode} ${p.name}`.toLowerCase().includes(q)) return false;
-    if (params.categoryId && p.categoryId !== params.categoryId) return false;
-    if (params.supplierId && p.supplierId !== params.supplierId) return false;
-    if (params.status && p.status !== params.status) return false;
-    return true;
+  const res = await apiRequest<Record<string, unknown>[], PageMeta>('/products', {
+    params: {
+      q: params.q,
+      categoryId: params.categoryId,
+      supplierId: params.supplierId,
+      status: params.status,
+      page: params.page ?? 1,
+      pageSize: params.pageSize ?? 10,
+    },
   });
-  return paginate(clone(items), params.page, params.pageSize ?? 10);
+  return {
+    data: res.data.map(mapProduct),
+    meta: res.meta ?? defaultMeta(res.data.length, params.page, params.pageSize),
+  };
 }
 
 export interface ProductDetail {
@@ -147,28 +287,50 @@ export interface ProductDetail {
 }
 
 export async function getProductDetail(id: string): Promise<ProductDetail | null> {
-  await wait();
-  if (EMPTY_DEMO) return null;
-  const product = PRODUCTS.find((p) => p.id === id);
-  if (!product) return null;
-  return clone({
-    product,
-    inventory: INVENTORY.find((i) => i.skuCode === product.skuCode) ?? null,
-    recommendations: recommendations
-      .filter((r) => r.skuId === product.id)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    listings: CHANNEL_LISTINGS.filter((l) => l.skuId === product.id),
-  });
+  try {
+    const res = await apiRequest<{
+      product: Record<string, unknown>;
+      inventory: InventoryBalance | null;
+      recommendations: Record<string, unknown>[];
+      listings: Record<string, unknown>[];
+    }>(`/products/${id}`);
+    return {
+      product: mapProduct(res.data.product),
+      inventory: res.data.inventory,
+      recommendations: res.data.recommendations.map(mapRecommendation),
+      listings: res.data.listings.map(mapListing),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function listSuppliers(): Promise<Supplier[]> {
-  await wait();
-  return clone(EMPTY_DEMO ? [] : SUPPLIERS);
+  const res = await apiRequest<Supplier[]>('/suppliers');
+  return res.data;
 }
 
+export async function listInventory(q = ''): Promise<InventoryBalance[]> {
+  const res = await apiRequest<InventoryBalance[]>('/inventory', {
+    params: { q: q.trim() || undefined, pageSize: 200 },
+  });
+  return res.data;
+}
+
+/* --- Channels ------------------------------------------------------------ */
+
 export async function listChannels(): Promise<Channel[]> {
-  await wait();
-  return clone(EMPTY_DEMO ? [] : CHANNELS);
+  const res = await apiRequest<Record<string, unknown>[]>('/channels');
+  return res.data.map((ch) => ({
+    id: String(ch.id),
+    code: ch.code as Channel['code'],
+    name: String(ch.name),
+    integrationMode: ch.integrationMode as Channel['integrationMode'],
+    connectionStatus: ch.connectionStatus as Channel['connectionStatus'],
+    isActive: Boolean(ch.isActive),
+    listingCount: num(ch.listingCount),
+    feeRate: num(ch.feeRate),
+  }));
 }
 
 export interface ConnectionTest {
@@ -178,24 +340,11 @@ export interface ConnectionTest {
   checkedAt: string;
 }
 
-/**
- * Channel connection test. Without credentials this only exercises the
- * SIMULATED adapter — the UI must never claim a live call happened
- * (SPEC §2.1, BUSINESS_RULES §6).
- */
 export async function testChannelConnection(channelId: string): Promise<ConnectionTest> {
-  await wait(600);
-  const channel = CHANNELS.find((c) => c.id === channelId);
-  if (!channel) throw new Error('Không tìm thấy kênh.');
-  return {
-    ok: channel.connectionStatus !== 'ERROR',
-    mode: channel.integrationMode,
-    message:
-      channel.integrationMode === 'LIVE'
-        ? 'Adapter LIVE phản hồi. Không gửi thay đổi giá trong lần kiểm tra này.'
-        : 'Không có credential — đã kiểm tra adapter giả lập, không gọi sàn.',
-    checkedAt: new Date().toISOString(),
-  };
+  const res = await apiRequest<ConnectionTest>(`/channels/${channelId}/test-connection`, {
+    method: 'POST',
+  });
+  return res.data;
 }
 
 export async function listChannelListings(params: {
@@ -205,56 +354,92 @@ export async function listChannelListings(params: {
   page?: number;
   pageSize?: number;
 }): Promise<Paged<ChannelListing>> {
-  await wait();
-  const q = params.q?.trim().toLowerCase() ?? '';
-  const items = (EMPTY_DEMO ? [] : CHANNEL_LISTINGS).filter((l) => {
-    if (
-      q &&
-      !`${l.skuCode} ${l.productName} ${l.externalListingId}`
-        .toLowerCase()
-        .includes(q)
-    )
-      return false;
-    if (params.channelId && l.channelId !== params.channelId) return false;
-    if (params.syncStatus && l.syncStatus !== params.syncStatus) return false;
-    return true;
+  const res = await apiRequest<Record<string, unknown>[], PageMeta>('/channel-listings', {
+    params: {
+      q: params.q,
+      channelId: params.channelId,
+      syncStatus: params.syncStatus,
+      page: params.page ?? 1,
+      pageSize: params.pageSize ?? 10,
+    },
   });
-  return paginate(clone(items), params.page, params.pageSize ?? 10);
+  return {
+    data: res.data.map(mapListing),
+    meta: res.meta ?? defaultMeta(res.data.length, params.page, params.pageSize),
+  };
 }
 
 export async function listChannelFees(): Promise<ChannelFee[]> {
-  await wait();
-  return clone(EMPTY_DEMO ? [] : CHANNEL_FEES);
+  const res = await apiRequest<Record<string, unknown>[]>('/channel-fees');
+  return res.data.map((f) => ({
+    channelId: String(f.channelId),
+    channelName: String(f.channelName),
+    totalRate: num(f.totalRate),
+    effectiveFrom: String(f.effectiveFrom),
+    source: String(f.source),
+    components: Array.isArray(f.components)
+      ? (f.components as Record<string, unknown>[]).map((c) => ({
+          name: String(c.name),
+          type: (c.type as 'PERCENT' | 'FIXED') ?? 'PERCENT',
+          value: num(c.value),
+          verified: Boolean(c.verified),
+        }))
+      : [],
+  }));
 }
 
+/* --- Competitors & Crawled Data ------------------------------------------ */
+
 export async function listCompetitors(): Promise<Competitor[]> {
-  await wait();
-  return clone(EMPTY_DEMO ? [] : COMPETITORS);
+  const res = await apiRequest<Record<string, unknown>[]>('/competitors');
+  return res.data.map((c) => ({
+    id: String(c.id),
+    name: String(c.name),
+    marketplaceCode: String(c.marketplaceCode ?? ''),
+    storeUrl: String(c.storeUrl ?? '#'),
+    status: (c.status as Competitor['status']) ?? 'PAUSED',
+    listingCount: nullableNum(c.listingCount) ?? undefined,
+    shopRating: nullableNum(c.shopRating),
+  }));
 }
 
 export async function listCompetitorPrices(params: {
   q?: string;
   marketplace?: string;
   sourceType?: string;
+  matchStatus?: string;
   staleOnly?: boolean;
   page?: number;
   pageSize?: number;
 }): Promise<Paged<CompetitorPrice>> {
-  await wait();
-  const q = params.q?.trim().toLowerCase() ?? '';
-  const items = (EMPTY_DEMO ? [] : COMPETITOR_PRICES).filter((p) => {
-    if (q && !`${p.skuCode} ${p.productName} ${p.competitorName}`.toLowerCase().includes(q))
-      return false;
-    if (params.marketplace && p.marketplaceCode !== params.marketplace) return false;
-    if (params.sourceType && p.sourceType !== params.sourceType) return false;
-    if (params.staleOnly) {
-      const ageHours = (Date.now() - new Date(p.observedAt).getTime()) / 36e5;
-      if (ageHours <= COMPETITOR_MAX_AGE_HOURS) return false;
-    }
-    return true;
+  const needsClientStale = Boolean(params.staleOnly);
+  const res = await apiRequest<Record<string, unknown>[], PageMeta>('/competitor-prices', {
+    params: {
+      q: params.q?.trim() || undefined,
+      marketplaceCode: params.marketplace || undefined,
+      sourceType: params.sourceType || undefined,
+      matchStatus: params.matchStatus || undefined,
+      page: needsClientStale ? 1 : (params.page ?? 1),
+      pageSize: needsClientStale ? 100 : (params.pageSize ?? 10),
+    },
   });
-  return paginate(clone(items), params.page, params.pageSize ?? 10);
+
+  const mapped = res.data.map(mapCompetitorPrice);
+  if (!needsClientStale) {
+    return {
+      data: mapped,
+      meta: res.meta ?? defaultMeta(mapped.length, params.page, params.pageSize),
+    };
+  }
+
+  const filtered = mapped.filter((p) => {
+    const ageHours = (Date.now() - new Date(p.observedAt).getTime()) / 36e5;
+    return ageHours > COMPETITOR_MAX_AGE_HOURS;
+  });
+  return paginateLocal(filtered, params.page ?? 1, params.pageSize ?? 10);
 }
+
+/* --- Recommendations & Approvals ----------------------------------------- */
 
 export async function listRecommendations(params: {
   status?: string;
@@ -262,144 +447,138 @@ export async function listRecommendations(params: {
   page?: number;
   pageSize?: number;
 }): Promise<Paged<Recommendation>> {
-  await wait();
-  const q = params.q?.trim().toLowerCase() ?? '';
-  const items = recommendations.filter((r) => {
-    if (params.status && r.status !== params.status) return false;
-    if (q && !`${r.skuCode} ${r.productName} ${r.id}`.toLowerCase().includes(q)) return false;
-    return true;
+  const res = await apiRequest<Record<string, unknown>[], PageMeta>('/recommendations', {
+    params: {
+      status: params.status,
+      q: params.q,
+      page: params.page ?? 1,
+      pageSize: params.pageSize ?? 10,
+    },
   });
-  return paginate(clone(items), params.page, params.pageSize ?? 10);
+  return {
+    data: res.data.map(mapRecommendation),
+    meta: res.meta ?? defaultMeta(res.data.length, params.page, params.pageSize),
+  };
 }
 
 export async function getRecommendation(id: string): Promise<Recommendation | null> {
-  await wait();
-  const found = recommendations.find((r) => r.id === id);
-  return found ? clone(found) : null;
+  try {
+    const res = await apiRequest<Record<string, unknown>>(`/recommendations/${id}`);
+    return mapRecommendation(res.data);
+  } catch {
+    return null;
+  }
 }
 
 export async function updateRecommendationStatus(
   id: string,
   status: Recommendation['status'],
+  reason?: string,
 ): Promise<void> {
-  await wait(260);
-  const found = recommendations.find((r) => r.id === id);
-  if (!found) throw new Error('Không tìm thấy đề xuất.');
-  if (found.status === 'EXPIRED') {
-    throw new Error('Đề xuất đã hết hạn — cần chạy lại định giá.');
+  if (status === 'PENDING_APPROVAL') {
+    await apiRequest(`/recommendations/${id}/submit`, { method: 'POST' });
+    return;
   }
-  recommendations = recommendations.map((r) => (r.id === id ? { ...r, status } : r));
+  if (status === 'APPROVED') {
+    await apiRequest(`/recommendations/${id}/approve`, {
+      method: 'POST',
+      body: reason ? { reason } : {},
+    });
+    return;
+  }
+  if (status === 'REJECTED') {
+    await apiRequest(`/recommendations/${id}/reject`, {
+      method: 'POST',
+      body: { reason: reason || 'Từ chối từ giao diện quản trị.' },
+    });
+    return;
+  }
+  throw new Error(`Trạng thái ${status} không được hỗ trợ cập nhật trực tiếp.`);
 }
 
+export async function syncApprovedRecommendation(id: string): Promise<ExecutionRun> {
+  const res = await apiRequest<Record<string, unknown>>(`/executions/from-recommendation/${id}`, {
+    method: 'POST',
+    body: { executeImmediately: true },
+  });
+  return mapExecution(res.data);
+}
+
+/* --- Pricing Rules ------------------------------------------------------- */
+
 export async function listRules(): Promise<PricingRule[]> {
-  await wait();
-  return clone(rules);
+  const res = await apiRequest<Record<string, unknown>[]>('/pricing-rules');
+  return res.data.map((r) => ({
+    id: String(r.id),
+    name: String(r.name),
+    ruleType: r.ruleType as PricingRule['ruleType'],
+    priority: num(r.priority),
+    scopeLabel: String(r.scopeLabel),
+    minMargin: num(r.minMargin),
+    maxPriceChangePct: num(r.maxPriceChangePct),
+    approvalRequired: Boolean(r.approvalRequired),
+    status: r.status as PricingRule['status'],
+    startsAt: String(r.startsAt),
+    endsAt: (r.endsAt as string | null) ?? null,
+  }));
 }
 
 export async function setRuleStatus(
   id: string,
   status: PricingRule['status'],
 ): Promise<void> {
-  await wait(260);
-  const rule = rules.find((r) => r.id === id);
-  if (!rule) throw new Error('Không tìm thấy quy tắc.');
-  if (rule.ruleType === 'MARGIN_GUARD') {
-    throw new Error('Margin Guard là rào chắn hệ thống, không thể tắt từ UI.');
-  }
-  if (rule.status === 'ARCHIVED') {
-    throw new Error('Quy tắc đã lưu trữ, không thể kích hoạt lại.');
-  }
-  if (status === 'ACTIVE') {
-    // BUSINESS_RULES §3 — cannot activate without scope, window and guards.
-    const missing: string[] = [];
-    if (!rule.scopeLabel) missing.push('phạm vi');
-    if (!rule.startsAt) missing.push('thời gian bắt đầu');
-    if (!(rule.minMargin > 0)) missing.push('biên tối thiểu');
-    if (!(rule.maxPriceChangePct > 0)) missing.push('giới hạn biến động');
-    if (missing.length > 0) {
-      throw new Error(`Không thể kích hoạt: thiếu ${missing.join(', ')}.`);
-    }
-  }
-  rules = rules.map((r) => (r.id === id ? { ...r, status } : r));
+  await apiRequest(`/pricing-rules/${id}/status`, {
+    method: 'POST',
+    body: { status },
+  });
 }
+
+/* --- Executions & Simulator ---------------------------------------------- */
 
 export async function listExecutions(params: {
   status?: string;
   page?: number;
   pageSize?: number;
 }): Promise<Paged<ExecutionRun>> {
-  await wait();
-  const items = executions.filter(
-    (e) => !params.status || e.status === params.status,
-  );
-  return paginate(clone(items), params.page, params.pageSize ?? 10);
+  const res = await apiRequest<Record<string, unknown>[], PageMeta>('/executions', {
+    params: {
+      status: params.status,
+      page: params.page ?? 1,
+      pageSize: params.pageSize ?? 10,
+    },
+  });
+  return {
+    data: res.data.map(mapExecution),
+    meta: res.meta ?? defaultMeta(res.data.length, params.page, params.pageSize),
+  };
 }
 
 export async function retryExecution(id: string): Promise<void> {
-  await wait(300);
-  const run = executions.find((e) => e.id === id);
-  if (!run) throw new Error('Không tìm thấy tác vụ.');
-  if (run.status !== 'FAILED') {
-    throw new Error('Chỉ thử lại được tác vụ đang ở trạng thái thất bại.');
-  }
-  if (run.attempts >= MAX_ATTEMPTS) {
-    throw new Error(
-      `Đã đạt giới hạn ${MAX_ATTEMPTS} lần thử. Tạo tác vụ khôi phục thay vì retry.`,
-    );
-  }
-  executions = executions.map((e) =>
-    e.id === id
-      ? {
-          ...e,
-          status: 'QUEUED',
-          attempts: e.attempts + 1,
-          errorCode: null,
-          updatedAt: new Date().toISOString(),
-        }
-      : e,
-  );
+  await apiRequest(`/executions/${id}/retry`, { method: 'POST' });
 }
 
 export async function cancelExecution(id: string): Promise<void> {
-  await wait(260);
-  const run = executions.find((e) => e.id === id);
-  if (!run) throw new Error('Không tìm thấy tác vụ.');
-  if (run.status !== 'QUEUED') {
-    throw new Error('Chỉ huỷ được tác vụ đang chờ trong hàng đợi.');
-  }
-  executions = executions.map((e) =>
-    e.id === id
-      ? { ...e, status: 'CANCELLED', updatedAt: new Date().toISOString() }
-      : e,
-  );
+  await apiRequest(`/executions/${id}/cancel`, { method: 'POST' });
 }
 
+/* --- Audit Logs & Users -------------------------------------------------- */
+
 export async function listAuditLogs(page = 1, pageSize = 10): Promise<Paged<AuditLog>> {
-  await wait();
-  return paginate(clone(EMPTY_DEMO ? [] : AUDIT_LOGS), page, pageSize);
+  const res = await apiRequest<AuditLog[], PageMeta>('/audit-logs', {
+    params: { page, pageSize },
+  });
+  return {
+    data: res.data,
+    meta: res.meta ?? defaultMeta(res.data.length, page, pageSize),
+  };
 }
 
 export async function listUsers(): Promise<User[]> {
-  await wait();
-  return EMPTY_DEMO
-    ? []
-    : DEMO_USERS.map(({ password: _pw, ...u }) => clone(u));
+  const res = await apiRequest<User[]>('/users', { params: { pageSize: 100 } });
+  return res.data;
 }
 
-export async function listInventory(q = ''): Promise<typeof INVENTORY> {
-  await wait();
-  if (EMPTY_DEMO) return clone([]);
-  const needle = q.trim().toLowerCase();
-  return clone(
-    INVENTORY.filter(
-      (i) =>
-        !needle ||
-        `${i.skuCode} ${i.productName} ${i.warehouseName}`.toLowerCase().includes(needle),
-    ),
-  );
-}
-
-/* --- Smart Pricing (rule-based, deterministic) -------------------------- */
+/* --- Smart Pricing (Preview, Batch Run, Jobs & Schedules) ---------------- */
 
 export interface PricingRunInput {
   skuIds: string[];
@@ -424,67 +603,34 @@ export interface PricingPreviewRow {
   competitorSampleCount: number;
 }
 
-interface CompetitorSignal {
-  median: number | null;
-  observedAt: string | null;
-  sampleCount: number;
-}
-
-/** Valid competitor median — fresh, not flagged as outlier (AI_PRICING §7). */
-function competitorSignal(skuId: string, marketplaceCode: string): CompetitorSignal {
-  const observations = COMPETITOR_PRICES.filter(
-    (o) => o.skuId === skuId && o.marketplaceCode === marketplaceCode && !o.isOutlier,
-  ).filter(
-    (o) =>
-      (Date.now() - new Date(o.observedAt).getTime()) / 36e5 <=
-      COMPETITOR_MAX_AGE_HOURS,
-  );
-  const prices = observations
-    .map((o) => o.effectivePrice ?? o.listedPrice)
-    .sort((a, b) => a - b);
-  if (prices.length === 0) {
-    return { median: null, observedAt: null, sampleCount: 0 };
-  }
-  const mid = Math.floor(prices.length / 2);
-  const median =
-    prices.length % 2 === 1
-      ? prices[mid]!
-      : (prices[mid - 1]! + prices[mid]!) / 2;
-  const latest = observations.reduce((a, b) =>
-    new Date(a.observedAt) > new Date(b.observedAt) ? a : b,
-  );
-  return {
-    median: Math.round(median / PRICE_INCREMENT) * PRICE_INCREMENT,
-    observedAt: latest.observedAt,
-    sampleCount: observations.length,
-  };
-}
-
 export async function getPricingPreview(input: {
   skuIds: string[];
   channelId: string;
 }): Promise<PricingPreviewRow[]> {
-  await wait(200);
-  const channel = CHANNELS.find((c) => c.id === input.channelId);
-  if (!channel) throw new Error('Không tìm thấy kênh.');
-  return input.skuIds.flatMap((skuId) => {
-    const product = PRODUCTS.find((p) => p.id === skuId);
-    if (!product) return [];
-    const signal = competitorSignal(product.id, channel.code);
-    return [
-      {
-        skuId: product.id,
-        skuCode: product.skuCode,
-        productName: product.name,
-        unitCost: product.unitCost,
-        currentPrice: product.currentPrice,
-        feeRate: channel.feeRate,
-        competitorMedian: signal.median,
-        competitorObservedAt: signal.observedAt,
-        competitorSampleCount: signal.sampleCount,
-      },
-    ];
+  if (!input.channelId || input.skuIds.length === 0) return [];
+  const res = await apiRequest<{
+    channelFeeRate: unknown;
+    items: Record<string, unknown>[];
+  }>('/pricing/preview', {
+    method: 'POST',
+    body: {
+      skuIds: input.skuIds,
+      channelId: input.channelId,
+    },
   });
+  const feeRate = num(res.data.channelFeeRate);
+  const nowIso = new Date().toISOString();
+  return (res.data.items ?? []).map((item) => ({
+    skuId: String(item.skuId ?? item.skuCode),
+    skuCode: String(item.skuCode),
+    productName: String(item.productName),
+    unitCost: num(item.unitCost),
+    currentPrice: num(item.currentPrice),
+    feeRate: num(item.channelFeeRate, feeRate),
+    competitorMedian: nullableNum(item.competitorMedian),
+    competitorObservedAt: item.competitorFresh ? nowIso : null,
+    competitorSampleCount: num(item.competitorSampleCount),
+  }));
 }
 
 export interface PricingRunResult {
@@ -494,199 +640,95 @@ export interface PricingRunResult {
   noSafePriceSkuCodes: string[];
 }
 
-const plainFactors = (
-  unitCost: number,
-  feeRate: number,
-  floor: number,
-  median: number | null,
-): Explanation['factors'] => [
-  {
-    key: 'unit_cost',
-    label: 'Giá vốn đơn vị',
-    value: String(unitCost),
-    format: 'money',
-    impact: 'raises_floor',
-  },
-  {
-    key: 'channel_fee_rate',
-    label: 'Phí kênh',
-    value: String(feeRate),
-    format: 'percent',
-    impact: 'raises_floor',
-  },
-  {
-    key: 'floor_price',
-    label: 'Giá sàn',
-    value: String(floor),
-    format: 'money',
-    impact: 'raises_floor',
-  },
-  ...(median !== null
-    ? [
-        {
-          key: 'competitor_median',
-          label: 'Trung vị đối thủ',
-          value: String(median),
-          format: 'money' as const,
-          impact: 'anchors_price' as const,
-        },
-      ]
-    : []),
-];
-
 export async function runPricing(input: PricingRunInput): Promise<PricingRunResult> {
-  await wait(900);
-  const channel = CHANNELS.find((c) => c.id === input.channelId);
-  if (!channel) throw new Error('Không tìm thấy kênh.');
-  const denom = 1 - channel.feeRate - input.targetMargin;
-  const createdAt = new Date().toISOString();
-  const expiresAt = new Date(Date.now() + 24 * 36e5).toISOString();
-  const results: Recommendation[] = [];
-  const noSafePriceSkuCodes: string[] = [];
-
-  for (const skuId of input.skuIds) {
-    const product = PRODUCTS.find((p) => p.id === skuId);
-    if (!product) continue;
-    if (denom <= 0) {
-      noSafePriceSkuCodes.push(product.skuCode);
-      continue;
-    }
-
-    const unitCost = product.unitCost;
-    const current = product.currentPrice;
-    const floor = roundUpTo(unitCost / denom, PRICE_INCREMENT);
-    const signal =
-      input.competitorStrategy === 'IGNORE'
-        ? { median: null, observedAt: null, sampleCount: 0 }
-        : competitorSignal(product.id, channel.code);
-    const anchor = signal.median ?? current;
-
-    let candidate =
-      input.objective === 'PROFIT'
-        ? Math.max(anchor, floor) * 1.03
-        : input.objective === 'COMPETITIVE'
-          ? anchor * 0.98
-          : anchor * 0.92;
-
-    // CLEAR_STOCK only bites when the analyst opted in.
-    if (
-      input.objective === 'CLEAR_STOCK' &&
-      input.stockStrategy === 'NEUTRAL'
-    ) {
-      candidate = anchor;
-    }
-
-    // Clamp to the allowed change window before enforcing the floor.
-    const lowerBound = current * (1 - MAX_PRICE_CHANGE_PCT);
-    const upperBound = current * (1 + MAX_PRICE_CHANGE_PCT);
-    candidate = Math.min(Math.max(candidate, lowerBound), upperBound);
-
-    const clampedBelowFloor = candidate < floor;
-    let price = roundUpTo(candidate, PRICE_INCREMENT);
-    if (price < floor) price = floor;
-
-    const maxChangePassed = Math.abs(price - current) / current <= MAX_PRICE_CHANGE_PCT;
-    const profit = price - unitCost - Math.round(price * channel.feeRate);
-    const margin = price > 0 ? profit / price : 0;
-    const dataQuality: Recommendation['dataQuality'] =
-      signal.sampleCount === 0 ? 'LOW' : signal.sampleCount >= 2 ? 'HIGH' : 'MEDIUM';
-
-    results.push({
-      id: `rec-${Date.now()}-${results.length + 1}`,
-      skuId: product.id,
-      skuCode: product.skuCode,
-      productName: product.name,
-      channelId: channel.id,
-      channelName: channel.name,
-      status: 'DRAFT',
-      currentPrice: current,
-      floorPrice: floor,
-      recommendedPrice: price,
-      expectedProfitPerUnit: profit,
-      expectedMargin: Number(margin.toFixed(4)),
-      unitCost,
-      channelFeeRate: channel.feeRate,
-      competitorMedian: signal.median,
-      targetMargin: input.targetMargin,
-      dataQuality,
-      algorithmType: input.mode,
-      algorithmVersion: 'rule-v1.2.0',
-      explanation: {
-        summary: clampedBelowFloor
-          ? 'Giới hạn biến động giá khiến giá tối ưu nằm dưới giá sàn — đã kéo về giá sàn và cần người duyệt.'
-          : signal.median !== null
-            ? 'Giá đề xuất neo theo trung vị đối thủ còn mới và không thấp hơn giá sàn.'
-            : 'Thiếu tín hiệu đối thủ còn mới — giá đề xuất neo theo giá hiện tại và giá sàn.',
-        factors: plainFactors(unitCost, channel.feeRate, floor, signal.median),
-        constraints: {
-          floorPassed: price >= floor,
-          maxChangePassed,
-          competitorFresh: signal.median !== null,
-        },
-        dataQuality,
-      },
-      createdBy: 'Bạn (DEMO)',
-      createdAt,
-      expiresAt,
-    });
-  }
-
-  const jobId = `job-${Date.now()}`;
-  jobs = [
-    {
-      id: jobId,
-      channelName: channel.name,
+  const res = await apiRequest<{
+    jobId: string;
+    requestedCount: number;
+    results: Record<string, unknown>[];
+    noSafePriceSkuCodes: string[];
+  }>('/pricing/run', {
+    method: 'POST',
+    body: {
+      skuIds: input.skuIds,
+      channelId: input.channelId,
       objective: input.objective,
-      mode: input.mode,
       targetMargin: input.targetMargin,
-      skuCount: input.skuIds.length,
-      resultCount: results.length,
-      noSafePriceCount: noSafePriceSkuCodes.length,
-      status:
-        results.length === 0
-          ? 'FAILED'
-          : noSafePriceSkuCodes.length > 0
-            ? 'PARTIAL'
-            : 'COMPLETED',
-      createdAt,
+      mode: input.mode,
+      competitorStrategy: input.competitorStrategy,
+      stockStrategy: input.stockStrategy,
     },
-    ...jobs,
-  ];
-  recommendations = [...results, ...recommendations];
-
+  });
   return {
-    jobId,
-    requestedCount: input.skuIds.length,
-    results: clone(results),
-    noSafePriceSkuCodes,
+    jobId: res.data.jobId,
+    requestedCount: res.data.requestedCount,
+    results: res.data.results.map(mapRecommendation),
+    noSafePriceSkuCodes: res.data.noSafePriceSkuCodes,
   };
 }
 
 export async function listPricingJobs(): Promise<PricingJob[]> {
-  await wait();
-  return clone(EMPTY_DEMO ? [] : jobs);
+  const res = await listRecommendations({ page: 1, pageSize: 50 });
+  const grouped = new Map<string, PricingJob>();
+  for (const rec of res.data) {
+    const bucketKey = `${rec.createdAt.slice(0, 16)}|${rec.channelName}|${rec.algorithmType}`;
+    const existing = grouped.get(bucketKey);
+    if (existing) {
+      existing.skuCount += 1;
+      existing.resultCount += 1;
+    } else {
+      grouped.set(bucketKey, {
+        id: `batch-${grouped.size + 1}`,
+        channelName: rec.channelName,
+        objective: 'PROFIT',
+        mode: rec.algorithmType,
+        targetMargin: rec.targetMargin,
+        skuCount: 1,
+        resultCount: 1,
+        noSafePriceCount: rec.recommendedPrice < rec.floorPrice ? 1 : 0,
+        status: 'COMPLETED',
+        createdAt: rec.createdAt,
+      });
+    }
+  }
+  return Array.from(grouped.values());
 }
 
 export async function listPricingSchedules(): Promise<PricingSchedule[]> {
-  await wait();
-  return clone(EMPTY_DEMO ? [] : PRICING_SCHEDULES);
+  const rules = await listRules();
+  const nextNight = new Date();
+  nextNight.setHours(26, 0, 0, 0);
+  const schedules: PricingSchedule[] = [
+    {
+      id: 'sched-crawler-daily',
+      name: 'Thu thập giá đối thủ hằng ngày (Celery Beat)',
+      ruleName: 'LichSuGia + Lazada + Tiki 60–100 SKU',
+      cronLabel: '02:00 hằng ngày',
+      mode: 'SIMULATED',
+      nextRunAt: nextNight.toISOString(),
+      enabled: true,
+    },
+  ];
+  for (const rule of rules) {
+    schedules.push({
+      id: `sched-${rule.id}`,
+      name: rule.scopeLabel,
+      ruleName: rule.name,
+      cronLabel: 'Theo batch đề xuất giá',
+      mode: 'SIMULATED',
+      nextRunAt: rule.status === 'ACTIVE' ? nextNight.toISOString() : null,
+      enabled: rule.status === 'ACTIVE',
+    });
+  }
+  return schedules;
 }
 
-/* --- Collected real data (TikTok Shop VN via ReefAPI) -------------------- */
+/* --- Crawled / Collected competitor prices view --------------------------- */
+
+let cachedCollectedMeta: CollectedMeta = { ...COLLECTED_COMPETITOR_META };
+let cachedCollectedItems: CollectedCompetitorPrice[] = [];
 
 export function collectedMeta(): CollectedMeta {
-  if (EMPTY_DEMO) {
-    return {
-      marketplaceCode: 'TIKTOK_SHOP',
-      market: 'vn',
-      collectedAt: '',
-      source: '',
-      categoryCounts: {},
-      total: 0,
-      note: 'Demo empty state',
-    };
-  }
-  return COLLECTED_COMPETITOR_META;
+  return cachedCollectedMeta;
 }
 
 export interface CollectedStats {
@@ -696,48 +738,134 @@ export interface CollectedStats {
   categoryNames: Record<string, string>;
 }
 
-/** Aggregate numbers for the collected-data page, so the page never has to
- * read the raw mock module itself. */
 export function collectedStats(): CollectedStats {
-  if (EMPTY_DEMO) {
-    return {
-      total: 0,
-      outlierCount: 0,
-      categoryCount: 0,
-      categoryNames: {},
-    };
-  }
   const categoryNames: Record<string, string> = {};
-  for (const record of COLLECTED_COMPETITOR_PRICES) {
+  for (const record of cachedCollectedItems) {
     categoryNames[record.categoryId] = record.categoryName;
   }
   return {
-    total: COLLECTED_COMPETITOR_PRICES.length,
-    outlierCount: COLLECTED_COMPETITOR_PRICES.filter((r) => r.isOutlier).length,
+    total: cachedCollectedMeta.total,
+    outlierCount: cachedCollectedItems.filter((r) => r.isOutlier).length,
     categoryCount: Object.keys(categoryNames).length,
     categoryNames,
   };
 }
 
+export interface CompetitorPriceHistoryPoint {
+  id: string;
+  recordedDate: string;
+  price: number;
+}
+
+export async function getCompetitorPriceHistory(
+  competitorPriceId: string,
+): Promise<CompetitorPriceHistoryPoint[]> {
+  const res = await apiRequest<Record<string, unknown>[]>(
+    `/competitor-prices/${competitorPriceId}/history`,
+    { params: { page: 1, pageSize: 100 } },
+  );
+  return res.data
+    .map((pt) => ({
+      id: String(pt.id),
+      recordedDate: String(pt.recordedDate),
+      price: num(pt.price),
+    }))
+    .sort((a, b) => a.recordedDate.localeCompare(b.recordedDate));
+}
+
+export async function reviewCompetitorMatch(
+  competitorPriceId: string,
+  body: { decision: 'APPROVE' | 'REJECT'; skuCode?: string; reason: string },
+): Promise<CompetitorPrice> {
+  const res = await apiRequest<Record<string, unknown>>(
+    `/competitor-prices/${competitorPriceId}/review`,
+    {
+      method: 'POST',
+      body: {
+        decision: body.decision,
+        skuCode: body.decision === 'APPROVE' ? body.skuCode : undefined,
+        reason: body.reason.trim(),
+      },
+    },
+  );
+  return mapCompetitorPrice(res.data);
+}
+
 export async function listCollectedCompetitorPrices(params: {
   q?: string;
   categoryId?: string;
+  matchStatus?: string;
   page?: number;
   pageSize?: number;
 }): Promise<Paged<CollectedCompetitorPrice>> {
-  await wait();
-  if (EMPTY_DEMO) return paginate([], params.page, params.pageSize ?? 10);
-  const q = params.q?.trim().toLowerCase() ?? '';
-  const items = COLLECTED_COMPETITOR_PRICES.filter((r) => {
-    if (
-      q &&
-      !`${r.productTitle} ${r.sellerName} ${r.externalProductId}`
-        .toLowerCase()
-        .includes(q)
-    )
-      return false;
-    if (params.categoryId && r.categoryId !== params.categoryId) return false;
-    return true;
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 12;
+  const res = await apiRequest<Record<string, unknown>[], PageMeta>('/competitor-prices', {
+    params: {
+      q: params.q?.trim() || undefined,
+      marketplaceCode: params.categoryId || undefined,
+      matchStatus: params.matchStatus || undefined,
+      page,
+      pageSize,
+    },
   });
-  return paginate(clone(items), params.page, params.pageSize ?? 10);
+
+  const mapped: CollectedCompetitorPrice[] = res.data.map((row) => {
+    const listed = nullableNum(row.listedPrice);
+    const effective = num(row.effectivePrice, listed ?? 0);
+    const discountPct =
+      listed && listed > effective ? Math.round(((listed - effective) / listed) * 100) : null;
+    const marketplace = String(row.marketplaceCode ?? 'SHOPEE');
+    return {
+      id: String(row.id),
+      marketplaceCode: marketplace,
+      categoryId: marketplace,
+      categoryName: marketplace,
+      externalProductId: String(row.externalItemId ?? row.skuCode ?? row.id),
+      productTitle: String(row.rawTitle ?? row.productName ?? ''),
+      url: String(row.sourceUrl ?? ''),
+      sellerId: String(row.competitorName ?? ''),
+      sellerName: String(row.competitorName ?? ''),
+      brand: null,
+      listedPrice: listed,
+      effectivePrice: effective,
+      currency: 'VND',
+      discountPercent: discountPct,
+      isPromotional: discountPct !== null && discountPct > 0,
+      rating: nullableNum(row.rating),
+      shopRating: nullableNum(row.shopRating),
+      reviewCount: 0,
+      soldCount: nullableNum(row.soldCount),
+      skuCount: row.skuCode ? 1 : 0,
+      skuCode: row.skuCode ? String(row.skuCode) : null,
+      matchStatus: String(row.matchStatus ?? ''),
+      fakeSaleWarning: Boolean(row.fakeSaleWarning),
+      verdict: row.verdict ? String(row.verdict) : null,
+      isOutlier: Boolean(row.isOutlier),
+      observedAt: String(row.observedAt ?? ''),
+      sourceType: String(row.sourceType ?? 'API'),
+      sourceName: String(row.sourceName ?? ''),
+      confidence: num(row.confidence, 1),
+    };
+  });
+
+  const catCounts: Record<string, number> = {};
+  for (const r of mapped) {
+    catCounts[r.categoryId] = (catCounts[r.categoryId] ?? 0) + 1;
+  }
+  cachedCollectedItems = mapped;
+  cachedCollectedMeta = {
+    marketplaceCode: 'ĐA SÀN',
+    market: 'vn',
+    collectedAt: mapped[0]?.observedAt ?? new Date().toISOString(),
+    source: 'PostgreSQL / Crawler API',
+    categoryCounts: catCounts,
+    total: res.meta?.total ?? mapped.length,
+    note: 'Dữ liệu thực đa sàn đã đồng bộ vào hệ thống',
+  };
+
+  return {
+    data: mapped,
+    meta: res.meta ?? defaultMeta(mapped.length, page, pageSize),
+  };
 }

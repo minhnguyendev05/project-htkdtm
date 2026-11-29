@@ -1,0 +1,363 @@
+"""Idempotent Apache Superset bootstrap: Postgres connection, datasets, and 3 BI dashboards."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+from superset.app import create_app
+
+
+def _pg_uri() -> str:
+    pg_user = os.environ.get("POSTGRES_USER", "erp")
+    pg_password = os.environ.get("POSTGRES_PASSWORD", "erp")
+    pg_host = os.environ.get("POSTGRES_HOST", "postgres")
+    pg_port = os.environ.get("POSTGRES_PORT", "5432")
+    pg_db = os.environ.get("POSTGRES_DB", "erp_smart_pricing")
+    return f"postgresql+psycopg2://{pg_user}:{pg_password}@{pg_host}:{pg_port}/{pg_db}"
+
+
+def _ensure_database(db_session):  # type: ignore[no-untyped-def]
+    from superset.models.core import Database
+
+    db_name = "ERP Smart Pricing PostgreSQL"
+    database = db_session.query(Database).filter_by(database_name=db_name).one_or_none()
+    uri = _pg_uri()
+    if database is None:
+        database = Database(database_name=db_name, sqlalchemy_uri=uri, expose_in_sqllab=True)
+        db_session.add(database)
+    else:
+        database.sqlalchemy_uri = uri
+        database.expose_in_sqllab = True
+    db_session.commit()
+    return database
+
+
+def _ensure_dataset(db_session, database, table_name: str):  # type: ignore[no-untyped-def]
+    from superset.connectors.sqla.models import SqlaTable
+
+    dataset = (
+        db_session.query(SqlaTable)
+        .filter_by(database_id=database.id, table_name=table_name)
+        .one_or_none()
+    )
+    if dataset is None:
+        dataset = SqlaTable(database_id=database.id, table_name=table_name, schema="public")
+        db_session.add(dataset)
+        db_session.commit()
+    try:
+        dataset.fetch_metadata()
+        db_session.commit()
+    except Exception as exc:  # pragma: no cover - runtime container warning only
+        print(f"Warn: fetch_metadata skipped for {table_name}: {exc}", file=sys.stderr)
+    return dataset
+
+
+def _upsert_slice(
+    db_session,
+    *,
+    title: str,
+    viz_type: str,
+    dataset,
+    params: dict,
+):  # type: ignore[no-untyped-def]
+    from superset.models.slice import Slice
+
+    merged_params = {
+        "datasource": f"{dataset.id}__table",
+        "viz_type": viz_type,
+        **params,
+    }
+    chart = db_session.query(Slice).filter_by(slice_name=title).one_or_none()
+    if chart is None:
+        chart = Slice(
+            slice_name=title,
+            viz_type=viz_type,
+            datasource_type="table",
+            datasource_id=dataset.id,
+            params=json.dumps(merged_params),
+        )
+        db_session.add(chart)
+    else:
+        chart.viz_type = viz_type
+        chart.datasource_id = dataset.id
+        chart.params = json.dumps(merged_params)
+    db_session.commit()
+    return chart
+
+
+def _build_layout(charts: list) -> dict:  # type: ignore[no-untyped-def]
+    layout: dict[str, dict] = {
+        "DASHBOARD_VERSION_KEY": "v2",
+        "ROOT_ID": {"id": "ROOT_ID", "type": "ROOT", "children": ["GRID_ID"]},
+        "GRID_ID": {
+            "id": "GRID_ID",
+            "type": "GRID",
+            "children": [],
+            "parents": ["ROOT_ID"],
+        },
+    }
+    for idx, chart in enumerate(charts):
+        row_id = f"ROW-{idx // 2}"
+        if row_id not in layout:
+            layout[row_id] = {
+                "id": row_id,
+                "type": "ROW",
+                "children": [],
+                "parents": ["ROOT_ID", "GRID_ID"],
+                "meta": {"background": "BACKGROUND_TRANSPARENT"},
+            }
+            layout["GRID_ID"]["children"].append(row_id)
+        chart_key = f"CHART-{chart.id}"
+        layout[chart_key] = {
+            "id": chart_key,
+            "type": "CHART",
+            "children": [],
+            "parents": ["ROOT_ID", "GRID_ID", row_id],
+            "meta": {
+                "chartId": chart.id,
+                "sliceName": chart.slice_name,
+                "width": 6,
+                "height": 50,
+            },
+        }
+        layout[row_id]["children"].append(chart_key)
+    return layout
+
+
+def _upsert_dashboard(
+    db_session,
+    *,
+    title: str,
+    slug: str,
+    charts: list,
+) -> None:  # type: ignore[no-untyped-def]
+    from superset.models.dashboard import Dashboard
+
+    dash = db_session.query(Dashboard).filter_by(slug=slug).one_or_none()
+    pos_json = json.dumps(_build_layout(charts))
+    if dash is None:
+        dash = Dashboard(
+            dashboard_title=title,
+            slug=slug,
+            published=True,
+            position_json=pos_json,
+            slices=charts,
+        )
+        db_session.add(dash)
+    else:
+        dash.dashboard_title = title
+        dash.published = True
+        dash.position_json = pos_json
+        dash.slices = charts
+    db_session.commit()
+
+
+def main() -> int:
+    app = create_app()
+    with app.app_context():
+        from superset.extensions import db
+
+        database = _ensure_database(db.session)
+        dataset_names = (
+            "vw_bi_sales_profitability",
+            "vw_bi_competitor_price_history",
+            "vw_bi_pricing_strategy_performance",
+            "dim_product",
+            "dim_channel",
+            "dim_date",
+            "dim_pricing_strategy",
+            "fact_sales",
+            "fact_price_history",
+            "fact_competitor_price",
+        )
+        datasets = {name: _ensure_dataset(db.session, database, name) for name in dataset_names}
+
+        sales_ds = datasets["vw_bi_sales_profitability"]
+        comp_ds = datasets["vw_bi_competitor_price_history"]
+        strat_ds = datasets["vw_bi_pricing_strategy_performance"]
+
+        d1_charts = [
+            _upsert_slice(
+                db.session,
+                title="Tong doanh thu (VND)",
+                viz_type="big_number_total",
+                dataset=sales_ds,
+                params={
+                    "metric": {
+                        "expressionType": "SIMPLE",
+                        "column": {"column_name": "gross_revenue"},
+                        "aggregate": "SUM",
+                        "label": "Doanh thu",
+                    },
+                },
+            ),
+            _upsert_slice(
+                db.session,
+                title="Tong loi nhuan rong (VND)",
+                viz_type="big_number_total",
+                dataset=sales_ds,
+                params={
+                    "metric": {
+                        "expressionType": "SIMPLE",
+                        "column": {"column_name": "net_profit"},
+                        "aggregate": "SUM",
+                        "label": "Loi nhuan rong",
+                    },
+                },
+            ),
+            _upsert_slice(
+                db.session,
+                title="Xu huong doanh thu & loi nhuan theo ngay",
+                viz_type="echarts_timeseries_line",
+                dataset=sales_ds,
+                params={
+                    "x_axis": "order_date",
+                    "metrics": [
+                        {
+                            "expressionType": "SIMPLE",
+                            "column": {"column_name": "gross_revenue"},
+                            "aggregate": "SUM",
+                            "label": "Doanh thu",
+                        },
+                        {
+                            "expressionType": "SIMPLE",
+                            "column": {"column_name": "net_profit"},
+                            "aggregate": "SUM",
+                            "label": "Loi nhuan rong",
+                        },
+                    ],
+                },
+            ),
+            _upsert_slice(
+                db.session,
+                title="Loi nhuan theo kenh ban & danh muc",
+                viz_type="echarts_timeseries_bar",
+                dataset=sales_ds,
+                params={
+                    "x_axis": "channel_name",
+                    "groupby": ["category_name"],
+                    "metrics": [
+                        {
+                            "expressionType": "SIMPLE",
+                            "column": {"column_name": "net_profit"},
+                            "aggregate": "SUM",
+                            "label": "Loi nhuan rong",
+                        }
+                    ],
+                },
+            ),
+        ]
+        _upsert_dashboard(
+            db.session,
+            title="1. Profitability & Margin Overview",
+            slug="erp-profitability",
+            charts=d1_charts,
+        )
+
+        d2_charts = [
+            _upsert_slice(
+                db.session,
+                title="So listing doi thu theo san",
+                viz_type="echarts_timeseries_bar",
+                dataset=comp_ds,
+                params={
+                    "x_axis": "marketplace_code",
+                    "metrics": ["count"],
+                },
+            ),
+            _upsert_slice(
+                db.session,
+                title="Bien dong gia doi thu theo ngay",
+                viz_type="echarts_timeseries_line",
+                dataset=comp_ds,
+                params={
+                    "x_axis": "recorded_date",
+                    "groupby": ["marketplace_code"],
+                    "metrics": [
+                        {
+                            "expressionType": "SIMPLE",
+                            "column": {"column_name": "price"},
+                            "aggregate": "AVG",
+                            "label": "Gia trung binh",
+                        }
+                    ],
+                },
+            ),
+            _upsert_slice(
+                db.session,
+                title="Bang chi tiet gia doi thu & canh bao sale ao",
+                viz_type="table",
+                dataset=comp_ds,
+                params={
+                    "query_mode": "raw",
+                    "all_columns": [
+                        "sku_code",
+                        "product_name",
+                        "marketplace_code",
+                        "competitor_name",
+                        "price",
+                        "erp_current_price",
+                        "match_status",
+                        "fake_sale_warning",
+                    ],
+                    "row_limit": 100,
+                },
+            ),
+        ]
+        _upsert_dashboard(
+            db.session,
+            title="2. Competitor & Price History",
+            slug="erp-competitors",
+            charts=d2_charts,
+        )
+
+        d3_charts = [
+            _upsert_slice(
+                db.session,
+                title="De xuat gia theo chien luoc & trang thai",
+                viz_type="echarts_timeseries_bar",
+                dataset=strat_ds,
+                params={
+                    "x_axis": "strategy",
+                    "groupby": ["recommendation_status"],
+                    "metrics": ["count"],
+                },
+            ),
+            _upsert_slice(
+                db.session,
+                title="Bang hieu qua de xuat, duyet va dong bo",
+                viz_type="table",
+                dataset=strat_ds,
+                params={
+                    "query_mode": "raw",
+                    "all_columns": [
+                        "sku_code",
+                        "channel_name",
+                        "strategy",
+                        "current_price",
+                        "floor_price",
+                        "recommended_price",
+                        "expected_margin",
+                        "recommendation_status",
+                        "latest_approval_decision",
+                        "latest_sync_status",
+                    ],
+                    "row_limit": 100,
+                },
+            ),
+        ]
+        _upsert_dashboard(
+            db.session,
+            title="3. Pricing Strategy Performance",
+            slug="erp-pricing-strategy",
+            charts=d3_charts,
+        )
+
+    print("Apache Superset bootstrap completed: 10 datasets & 3 dashboards ready.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

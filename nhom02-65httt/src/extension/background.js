@@ -1,0 +1,454 @@
+/* MV3 service worker: state store, SKU suggestion cache, smart merge, and ERP ingest sync. */
+importScripts("helpers.js");
+
+const H = globalThis.ErpClipperHelpers;
+
+const DEFAULT_STATE = {
+  apiBaseUrl: "http://localhost:8000/api/v1",
+  token: null,
+  user: null,
+  sessionExpired: false,
+  erpSkus: [],
+  capturedMap: {},
+  syncedKeys: {},
+  visitedSkus: {},
+  autoSync: true,
+  lastSyncSummary: null,
+};
+
+let autoSyncTimer = null;
+
+async function getState() {
+  const stored = await chrome.storage.local.get(Object.keys(DEFAULT_STATE));
+  return { ...DEFAULT_STATE, ...stored };
+}
+
+async function saveState(patch) {
+  await chrome.storage.local.set(patch);
+  await updateBadge();
+}
+
+async function updateBadge() {
+  const state = await getState();
+  const keys = Object.keys(state.capturedMap || {});
+  const unsyncedCount = keys.filter((k) => !state.syncedKeys[k]).length;
+  const totalCount = keys.length;
+
+  if (totalCount === 0) {
+    await chrome.action.setBadgeText({ text: "" });
+    return;
+  }
+  const text = unsyncedCount > 0 ? String(unsyncedCount) : String(totalCount);
+  await chrome.action.setBadgeText({ text: text.length > 4 ? "99+" : text });
+  await chrome.action.setBadgeBackgroundColor({
+    color: unsyncedCount > 0 ? "#d97706" : "#0f766e",
+  });
+}
+
+async function apiRequest(apiBaseUrl, path, { method = "GET", token = null, body = null } = {}) {
+  const base = String(apiBaseUrl || DEFAULT_STATE.apiBaseUrl).replace(/\/+$/, "");
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const resp = await fetch(`${base}${path}`, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data = null;
+  try {
+    data = await resp.json();
+  } catch (_) {
+    data = null;
+  }
+  if (!resp.ok) {
+    const msg =
+      (data && (data.detail || (data.error && data.error.message) || data.message)) ||
+      `HTTP ${resp.status}`;
+    const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+    err.status = resp.status;
+    throw err;
+  }
+  return data;
+}
+
+async function loginToErp({ apiBaseUrl, email, password }) {
+  const res = await apiRequest(apiBaseUrl, "/auth/login", {
+    method: "POST",
+    body: { email, password },
+  });
+  const loginData = res && res.data ? res.data : {};
+  if (!loginData.token) {
+    throw new Error("Không nhận được token đăng nhập từ ERP.");
+  }
+  await saveState({
+    apiBaseUrl: String(apiBaseUrl || DEFAULT_STATE.apiBaseUrl).replace(/\/+$/, ""),
+    token: loginData.token,
+    user: loginData.user || { email },
+    sessionExpired: false,
+    lastSyncSummary: null,
+  });
+  const skus = await loadErpSkus();
+  const afterLogin = await getState();
+  const hasPending = Object.keys(afterLogin.capturedMap || {}).some(
+    (k) => !(afterLogin.syncedKeys && afterLogin.syncedKeys[k])
+  );
+  if (afterLogin.autoSync && hasPending) {
+    await syncUnsyncedItems(false).catch(() => {});
+  }
+  return skus;
+}
+
+async function handleAuthError(err) {
+  if (err && err.status === 401) {
+    await saveState({
+      token: null,
+      user: null,
+      sessionExpired: true,
+    });
+  }
+}
+
+async function loadErpSkus() {
+  const state = await getState();
+  if (!state.token) {
+    throw new Error("Cần đăng nhập ERP trước khi tải danh sách SKU.");
+  }
+  let res;
+  try {
+    res = await apiRequest(state.apiBaseUrl, "/products?page=1&pageSize=100", {
+      token: state.token,
+    });
+  } catch (err) {
+    await handleAuthError(err);
+    throw err;
+  }
+  const skus = Array.isArray(res && res.data) ? res.data : [];
+  const capturedMap = recomputeMatchesOnMap(state.capturedMap || {}, skus);
+  await saveState({ erpSkus: skus, capturedMap });
+  return skus;
+}
+
+function recomputeMatchesOnMap(capturedMap, erpSkus) {
+  const next = {};
+  for (const [k, item] of Object.entries(capturedMap || {})) {
+    next[k] = {
+      ...item,
+      matchedSku: H.guessMatchedSku(item.name, erpSkus, item.priceVnd),
+    };
+  }
+  return next;
+}
+
+function isBetterShopName(incoming, existing) {
+  if (!incoming) return false;
+  if (!existing) return true;
+  if (existing.startsWith("Shopee (") && !incoming.startsWith("Shopee (")) return true;
+  return incoming.length > existing.length && existing.toUpperCase() === existing;
+}
+
+function mergeCapturedRecord(existing, clean, matched) {
+  const preferIncomingApi = clean.captureSource === "api" && existing.captureSource !== "api";
+  const ratingZero = Boolean(
+    clean.ratingZeroConfirmed ||
+      (existing.ratingZeroConfirmed && clean.ratingStar === undefined)
+  );
+  const merged = {
+    ...existing,
+    ...(preferIncomingApi ? clean : {}),
+    priceVnd: clean.priceVnd || existing.priceVnd,
+    priceMaxVnd: clean.priceMaxVnd ?? existing.priceMaxVnd,
+    originalPriceVnd: clean.originalPriceVnd ?? existing.originalPriceVnd,
+    hasVariants: Boolean(clean.hasVariants || existing.hasVariants),
+    variantName: clean.variantName || existing.variantName,
+    sold: clean.sold !== undefined ? clean.sold : existing.sold,
+    ratingStar: ratingZero
+      ? undefined
+      : clean.ratingStar !== undefined
+        ? clean.ratingStar
+        : existing.ratingStar,
+    ratingZeroConfirmed: ratingZero || undefined,
+    shopRating: clean.shopRating !== undefined ? clean.shopRating : existing.shopRating,
+    shopName: isBetterShopName(clean.shopName, existing.shopName)
+      ? clean.shopName
+      : existing.shopName,
+    brand: clean.brand || existing.brand,
+    url: clean.url || existing.url,
+    captureSource: preferIncomingApi ? clean.captureSource : existing.captureSource,
+    matchedSku: matched || existing.matchedSku,
+  };
+
+  const changed =
+    merged.priceVnd !== existing.priceVnd ||
+    merged.originalPriceVnd !== existing.originalPriceVnd ||
+    merged.sold !== existing.sold ||
+    merged.ratingStar !== existing.ratingStar ||
+    merged.shopRating !== existing.shopRating ||
+    merged.shopName !== existing.shopName ||
+    merged.brand !== existing.brand;
+
+  if (changed) {
+    merged.capturedAtUtc = clean.capturedAtUtc || new Date().toISOString();
+  } else {
+    merged.capturedAtUtc = existing.capturedAtUtc;
+  }
+  return { merged, changed };
+}
+
+async function ingestCapturedItems(incomingItems) {
+  const state = await getState();
+  const capturedMap = { ...(state.capturedMap || {}) };
+  const syncedKeys = { ...(state.syncedKeys || {}) };
+  const erpSkus = state.erpSkus || [];
+
+  let addedCount = 0;
+  let updatedCount = 0;
+
+  for (const raw of incomingItems || []) {
+    const clean = H.sanitizeCapturedItem(raw);
+    if (!clean) continue;
+
+    // Inherit parent listing sold/rating into variant entries when missing
+    const baseItemId = String(clean.itemId).split("_v")[0];
+    if (clean.itemId !== baseItemId) {
+      const parent = capturedMap[`${clean.platform}:${baseItemId}`];
+      if (parent) {
+        if (clean.sold === undefined && parent.sold !== undefined) clean.sold = parent.sold;
+        if (clean.shopRating === undefined && parent.shopRating !== undefined) {
+          clean.shopRating = parent.shopRating;
+        }
+        if (clean.ratingZeroConfirmed === undefined && parent.ratingZeroConfirmed) {
+          clean.ratingZeroConfirmed = true;
+          clean.ratingStar = undefined;
+        } else if (
+          !clean.ratingZeroConfirmed &&
+          clean.ratingStar === undefined &&
+          parent.ratingStar !== undefined
+        ) {
+          clean.ratingStar = parent.ratingStar;
+        }
+      }
+    }
+
+    const key = `${clean.platform}:${clean.itemId}`;
+    const existing = capturedMap[key];
+    const matched = H.guessMatchedSku(clean.name, erpSkus, clean.priceVnd);
+
+    if (!existing) {
+      addedCount += 1;
+      capturedMap[key] = { ...clean, matchedSku: matched };
+    } else {
+      const { merged, changed } = mergeCapturedRecord(existing, clean, matched);
+      capturedMap[key] = merged;
+      if (changed) {
+        updatedCount += 1;
+        delete syncedKeys[key];
+      }
+    }
+
+    // Propagate parent sold count to existing variant rows missing sold
+    if (clean.itemId === baseItemId && clean.sold !== undefined) {
+      const variantPrefix = `${clean.platform}:${baseItemId}_v`;
+      for (const [vKey, vItem] of Object.entries(capturedMap)) {
+        if (vKey.startsWith(variantPrefix) && vItem.sold === undefined) {
+          capturedMap[vKey] = { ...vItem, sold: clean.sold };
+          updatedCount += 1;
+          delete syncedKeys[vKey];
+        }
+      }
+    }
+  }
+
+  await saveState({ capturedMap, syncedKeys });
+
+  if (state.autoSync && state.token && (addedCount > 0 || updatedCount > 0)) {
+    const unsyncedTotal = Object.keys(capturedMap).filter((k) => !syncedKeys[k]).length;
+    if (unsyncedTotal >= 15) {
+      syncUnsyncedItems().catch(() => {});
+    } else {
+      clearTimeout(autoSyncTimer);
+      autoSyncTimer = setTimeout(() => {
+        syncUnsyncedItems().catch(() => {});
+      }, 2500);
+    }
+  }
+
+  return { addedCount, updatedCount, totalCaptured: Object.keys(capturedMap).length };
+}
+
+async function syncUnsyncedItems(forceAll = false) {
+  const state = await getState();
+  if (!state.token) {
+    throw new Error("Chưa đăng nhập ERP. Vui lòng đăng nhập trong popup Extension.");
+  }
+  const capturedMap = state.capturedMap || {};
+  const syncedKeys = { ...(state.syncedKeys || {}) };
+  const targetEntries = forceAll
+    ? Object.entries(capturedMap)
+    : Object.entries(capturedMap).filter(([k]) => !syncedKeys[k]);
+
+  if (targetEntries.length === 0) {
+    return { syncedCount: 0, rowsCreated: 0, rowsUpdated: 0, historyRowsCreated: 0 };
+  }
+
+  const items = targetEntries.map(([, v]) => v);
+  const batches = H.buildCdpIngestBatches(items, 50);
+
+  let rowsCreated = 0;
+  let rowsUpdated = 0;
+  let historyRowsCreated = 0;
+
+  try {
+    for (const payload of batches) {
+      const res = await apiRequest(state.apiBaseUrl, "/crawler/ingest-cdp", {
+        method: "POST",
+        token: state.token,
+        body: payload,
+      });
+      const data = (res && res.data) || {};
+      rowsCreated += data.rowsCreated || 0;
+      rowsUpdated += data.rowsUpdated || 0;
+      historyRowsCreated += data.historyRowsCreated || 0;
+    }
+
+    const nowIso = new Date().toISOString();
+    for (const [k] of targetEntries) {
+      syncedKeys[k] = nowIso;
+    }
+    const summary = {
+      syncedAt: nowIso,
+      syncedCount: targetEntries.length,
+      rowsCreated,
+      rowsUpdated,
+      historyRowsCreated,
+      error: null,
+    };
+    await saveState({ syncedKeys, lastSyncSummary: summary });
+    return summary;
+  } catch (err) {
+    await handleAuthError(err);
+    const summary = {
+      syncedAt: new Date().toISOString(),
+      syncedCount: 0,
+      rowsCreated,
+      rowsUpdated,
+      historyRowsCreated,
+      error:
+        err && err.status === 401
+          ? "Phiên đăng nhập đã hết hạn (401). Bấm 'Đăng nhập lại' để tiếp tục đẩy dữ liệu."
+          : err.message || "Lỗi đồng bộ về ERP",
+    };
+    await saveState({ lastSyncSummary: summary });
+    throw err;
+  }
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  (async () => {
+    const state = await getState();
+    if ((state.erpSkus || []).length > 0 && Object.keys(state.capturedMap || {}).length > 0) {
+      await saveState({
+        capturedMap: recomputeMatchesOnMap(state.capturedMap, state.erpSkus),
+      });
+    } else {
+      await updateBadge();
+    }
+  })().catch(() => {});
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  updateBadge().catch(() => {});
+});
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  (async () => {
+    try {
+      if (!msg || !msg.type) {
+        sendResponse({ ok: false, error: "Thiếu message type." });
+        return;
+      }
+      switch (msg.type) {
+        case "GET_STATE": {
+          sendResponse({ ok: true, state: await getState() });
+          return;
+        }
+        case "SET_CONFIG": {
+          const patch = {};
+          if (typeof msg.apiBaseUrl === "string" && msg.apiBaseUrl.trim()) {
+            patch.apiBaseUrl = msg.apiBaseUrl.trim().replace(/\/+$/, "");
+          }
+          if (typeof msg.autoSync === "boolean") {
+            patch.autoSync = msg.autoSync;
+          }
+          await saveState(patch);
+          sendResponse({ ok: true, state: await getState() });
+          return;
+        }
+        case "LOGIN": {
+          const skus = await loginToErp(msg);
+          sendResponse({ ok: true, skuCount: skus.length, state: await getState() });
+          return;
+        }
+        case "LOGOUT": {
+          await saveState({ token: null, user: null, sessionExpired: false });
+          sendResponse({ ok: true, state: await getState() });
+          return;
+        }
+        case "LOAD_SKUS": {
+          const skus = await loadErpSkus();
+          sendResponse({ ok: true, skuCount: skus.length, state: await getState() });
+          return;
+        }
+        case "ITEMS_CAPTURED": {
+          const result = await ingestCapturedItems(msg.items || []);
+          sendResponse({ ok: true, ...result });
+          return;
+        }
+        case "SYNC_NOW": {
+          const summary = await syncUnsyncedItems(false);
+          sendResponse({ ok: true, summary, state: await getState() });
+          return;
+        }
+        case "FORCE_RESYNC_ALL": {
+          const summary = await syncUnsyncedItems(true);
+          sendResponse({ ok: true, summary, state: await getState() });
+          return;
+        }
+        case "MARK_VISITED": {
+          const state = await getState();
+          const visitedSkus = { ...(state.visitedSkus || {}) };
+          const cur = new Set(visitedSkus[msg.skuCode] || []);
+          if (msg.platform) cur.add(msg.platform);
+          visitedSkus[msg.skuCode] = Array.from(cur);
+          await saveState({ visitedSkus });
+          sendResponse({ ok: true, state: await getState() });
+          return;
+        }
+        case "CLEAR_CAPTURED": {
+          await saveState({ capturedMap: {}, syncedKeys: {}, lastSyncSummary: null });
+          sendResponse({ ok: true, state: await getState() });
+          return;
+        }
+        case "EXPORT_DATA": {
+          const state = await getState();
+          const items = Object.values(state.capturedMap || {});
+          sendResponse({
+            ok: true,
+            bundle: {
+              exportedAtUtc: new Date().toISOString(),
+              source: "erp_chrome_extension",
+              totalItems: items.length,
+              items,
+            },
+          });
+          return;
+        }
+        default:
+          sendResponse({ ok: false, error: `Unknown message type: ${msg.type}` });
+      }
+    } catch (err) {
+      sendResponse({ ok: false, error: err.message || String(err) });
+    }
+  })();
+  return true;
+});

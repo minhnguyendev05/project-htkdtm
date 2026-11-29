@@ -15,8 +15,7 @@ import {
 import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
 import { useAsync } from '@/hooks/useAsync';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
-import { listProducts, listSuppliers } from '@/mocks/api';
-import { CATEGORIES } from '@/mocks/data';
+import { listCategories, listProducts, listSuppliers } from '@/mocks/api';
 import { downloadCsv } from '@/lib/csv';
 import { dateTime, money, quantity } from '@/lib/format';
 import type { Product } from '@/types/domain';
@@ -48,7 +47,8 @@ export function ProductsPage() {
           pageSize: 10,
         }),
         listSuppliers(),
-      ]).then(([products, suppliers]) => ({ products, suppliers })),
+        listCategories(),
+      ]).then(([products, suppliers, categories]) => ({ products, suppliers, categories })),
     [q, categoryId, supplierId, status, page],
   );
 
@@ -209,7 +209,7 @@ export function ProductsPage() {
             className="lg:w-44"
           >
             <option value="">Tất cả danh mục</option>
-            {CATEGORIES.map((c) => (
+            {(data?.categories ?? []).map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>

@@ -12,7 +12,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, Query, status
 from market_data.persistence import persist_competitor_prices
 from market_data.tasks import crawl_and_store_task
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permission
@@ -29,12 +29,89 @@ from app.schemas.competitor import (
     CompetitorMatchReviewCreate,
     CompetitorPriceHistoryRead,
     CompetitorPriceRead,
+    CompetitorSummaryRead,
     CrawlerRunCreate,
     CrawlerRunRead,
 )
 from app.services.audit import record_audit_log
 
 router = APIRouter(tags=["competitors"])
+
+_MARKETPLACE_HOME_URLS: dict[str, str] = {
+    "SHOPEE": "https://shopee.vn",
+    "LAZADA": "https://www.lazada.vn",
+    "TIKI": "https://tiki.vn",
+    "TIKTOK_SHOP": "https://shop.tiktok.com",
+    "WEBSITE": "https://cellphones.com.vn",
+}
+
+
+@router.get("/competitors", response_model=Envelope[list[CompetitorSummaryRead]])
+def list_competitors(
+    _: User = Depends(require_permission(Permission.COMPETITOR_READ)),
+    db: Session = Depends(get_db),
+) -> Envelope[list[CompetitorSummaryRead]]:
+    """Aggregate tracked competitor storefronts from observed competitor_prices."""
+    rows = db.execute(
+        select(
+            CompetitorPrice.competitor_name,
+            CompetitorPrice.marketplace_code,
+            CompetitorPrice.source_url,
+            CompetitorPrice.match_status,
+            CompetitorPrice.shop_rating,
+        ).order_by(
+            CompetitorPrice.competitor_name.asc(),
+            CompetitorPrice.marketplace_code.asc(),
+        )
+    ).all()
+
+    grouped: dict[tuple[str, str], dict[str, object]] = {}
+    for comp_name, marketplace_code, source_url, m_status, s_rating in rows:
+        key = (comp_name, marketplace_code)
+        entry = grouped.get(key)
+        if entry is None:
+            fallback_url = _MARKETPLACE_HOME_URLS.get(marketplace_code.upper(), "https://shopee.vn")
+            entry = {
+                "name": comp_name,
+                "marketplace_code": marketplace_code,
+                "store_url": source_url or fallback_url,
+                "active": False,
+                "count": 0,
+                "shop_ratings": [],
+            }
+            grouped[key] = entry
+        entry["count"] = int(entry["count"]) + 1
+        if s_rating is not None:
+            cast_list = entry["shop_ratings"]
+            assert isinstance(cast_list, list)
+            cast_list.append(Decimal(str(s_rating)))
+        if m_status != "REJECTED":
+            entry["active"] = True
+        if source_url and entry["store_url"] == _MARKETPLACE_HOME_URLS.get(
+            marketplace_code.upper(), "https://shopee.vn"
+        ):
+            entry["store_url"] = source_url
+
+    data = []
+    for idx, item in enumerate(grouped.values(), start=1):
+        ratings = item["shop_ratings"]
+        avg_shop_rating = (
+            (sum(ratings) / Decimal(len(ratings))).quantize(Decimal("0.01"))
+            if isinstance(ratings, list) and ratings
+            else None
+        )
+        data.append(
+            CompetitorSummaryRead(
+                id=f"comp-{idx}",
+                name=str(item["name"]),
+                marketplace_code=str(item["marketplace_code"]),
+                store_url=str(item["store_url"]),
+                status="TRACKING" if item["active"] else "PAUSED",
+                listing_count=int(item["count"]),
+                shop_rating=avg_shop_rating,
+            )
+        )
+    return Envelope(data=data)
 
 
 @router.get(
@@ -44,10 +121,12 @@ router = APIRouter(tags=["competitors"])
 def list_competitor_prices(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100, alias="pageSize"),
+    q: str | None = Query(default=None, max_length=120),
     sku_code: str | None = Query(default=None, alias="skuCode", max_length=64),
     marketplace_code: str | None = Query(
         default=None, alias="marketplaceCode", max_length=32
     ),
+    source_type: str | None = Query(default=None, alias="sourceType", max_length=24),
     match_status: Literal[
         "AUTO_MATCHED", "MANUALLY_MATCHED", "NEEDS_REVIEW", "REJECTED"
     ] | None = Query(default=None, alias="matchStatus"),
@@ -56,12 +135,25 @@ def list_competitor_prices(
 ) -> Envelope[list[CompetitorPriceRead]]:
     """Return paginated competitor observations from the canonical market tables."""
     filters = []
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        filters.append(
+            or_(
+                CompetitorPrice.raw_title.ilike(pattern),
+                CompetitorPrice.product_name.ilike(pattern),
+                CompetitorPrice.sku_code.ilike(pattern),
+                CompetitorPrice.competitor_name.ilike(pattern),
+                CompetitorPrice.external_item_id.ilike(pattern),
+            )
+        )
     if sku_code and sku_code.strip():
         filters.append(CompetitorPrice.sku_code == sku_code.strip().upper())
     if marketplace_code and marketplace_code.strip():
         filters.append(
             CompetitorPrice.marketplace_code == marketplace_code.strip().upper()
         )
+    if source_type and source_type.strip():
+        filters.append(CompetitorPrice.source_type == source_type.strip().upper())
     if match_status and match_status.strip():
         filters.append(CompetitorPrice.match_status == match_status.strip().upper())
 
@@ -207,6 +299,11 @@ def ingest_cdp_records(
                     "rating": (
                         float(item.rating_star)
                         if item.rating_star is not None
+                        else None
+                    ),
+                    "shop_rating": (
+                        float(item.shop_rating)
+                        if item.shop_rating is not None
                         else None
                     ),
                     "observed_at": (

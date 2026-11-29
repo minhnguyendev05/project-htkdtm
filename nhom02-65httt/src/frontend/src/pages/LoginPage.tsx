@@ -95,7 +95,7 @@ export function LoginPage() {
         </div>
 
         <p className="text-xs text-muted">
-          Bản demo học phần · Dữ liệu hiển thị là DEMO, không phải live.
+          Hệ thống ERP Smart Pricing đa kênh tích hợp AI &amp; BI · Kết nối PostgreSQL, XGBoost &amp; Apache Superset.
         </p>
       </div>
 

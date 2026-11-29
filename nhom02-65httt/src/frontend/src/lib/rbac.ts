@@ -1,8 +1,8 @@
 import type { Role } from '@/types/domain';
 
 /*
- * UI-only permission gates. SPEC.md §3.2 — the backend must still authorize
- * every request; hiding a button is not authorization.
+ * UI permission gates aligned with backend `app/core/rbac.py`.
+ * Backend enforces every request authoritatively; UI hiding is for UX only.
  */
 export const PERMISSIONS = [
   'product.read',
@@ -10,6 +10,7 @@ export const PERMISSIONS = [
   'inventory.read',
   'inventory.write',
   'channel.read',
+  'channel.write',
   'competitor.read',
   'competitor.write',
   'pricing.read',
@@ -18,11 +19,13 @@ export const PERMISSIONS = [
   'rule.read',
   'rule.write',
   'execution.read',
+  'execution.retry',
   'execution.run',
   'bi.read',
   'settings.read',
   'settings.write',
   'audit.read',
+  'user.manage',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -35,23 +38,28 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'channel.read',
     'competitor.read',
     'pricing.read',
+    'pricing.run',
     'pricing.approve',
     'rule.read',
     'rule.write',
     'execution.read',
+    'execution.retry',
     'execution.run',
     'bi.read',
+    'settings.read',
     'audit.read',
   ],
   PRICING_ANALYST: [
     'product.read',
     'inventory.read',
+    'channel.read',
     'competitor.read',
     'competitor.write',
     'pricing.read',
     'pricing.run',
     'rule.read',
     'rule.write',
+    'execution.read',
     'bi.read',
   ],
   INVENTORY_STAFF: [
@@ -59,11 +67,21 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'product.write',
     'inventory.read',
     'inventory.write',
+    'channel.read',
+    'channel.write',
     'competitor.read',
-    'pricing.read',
     'bi.read',
   ],
-  VIEWER: ['product.read', 'inventory.read', 'competitor.read', 'pricing.read', 'rule.read', 'bi.read'],
+  VIEWER: [
+    'product.read',
+    'inventory.read',
+    'channel.read',
+    'competitor.read',
+    'pricing.read',
+    'rule.read',
+    'execution.read',
+    'bi.read',
+  ],
 };
 
 export function can(role: Role | undefined, permission: Permission): boolean {

@@ -25,7 +25,14 @@ def normalize_dataframe(df: pd.DataFrame) -> pd.DataFrame:
             out[col] = out[col].map(clean_text)
         else:
             out[col] = ""
-    for col in ("original_price_vnd", "discount_percent", "rating", "review_count", "confidence"):
+    for col in (
+        "original_price_vnd",
+        "discount_percent",
+        "rating",
+        "shop_rating",
+        "review_count",
+        "confidence",
+    ):
         if col not in out.columns:
             out[col] = pd.NA
         out[col] = pd.to_numeric(out[col], errors="coerce")

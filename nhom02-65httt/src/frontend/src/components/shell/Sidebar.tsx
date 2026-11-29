@@ -117,7 +117,12 @@ export function Sidebar({
                 <ul className="space-y-0.5 border-l border-border pl-2 ml-3">
                   {children.map((child) => (
                     <li key={child.to}>
-                      <NavLink to={child.to} onClick={onNavigate} className={childClass}>
+                      <NavLink
+                        to={child.to}
+                        end={child.to !== '/products' && child.to !== '/pricing/recommendations'}
+                        onClick={onNavigate}
+                        className={childClass}
+                      >
                         {child.label}
                       </NavLink>
                     </li>
@@ -135,10 +140,10 @@ export function Sidebar({
             'mb-2 flex items-center justify-center gap-2 rounded-[var(--radius-control)] bg-surface-subtle px-2 py-1.5 text-[11px] text-muted',
             collapsed && 'px-0',
           )}
-          title="Chế độ dữ liệu demo"
+          title="Kết nối dữ liệu thực PostgreSQL & FastAPI"
         >
-          <span className="size-1.5 rounded-full bg-warning" aria-hidden="true" />
-          {!collapsed ? <span>DEMO · v0.1.0</span> : null}
+          <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
+          {!collapsed ? <span>LIVE · v1.0</span> : null}
         </div>
         <Button
           variant="ghost"
