@@ -863,8 +863,12 @@ async function openCaptureAndClosePdp(link, cfg) {
 
 async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 1, skuTotal = 1 } = {}) {
   const prefix = skuTotal > 1 ? `SKU ${skuIndex}/${skuTotal} (${skuLabel}) · ` : "";
+  let effectiveMaxPages = cfg.maxPages;
+  let reloadedSinglePageOnce = false;
+  let prevPageSig = "";
+  let pagesCompleted = 0;
 
-  for (let page = 1; page <= cfg.maxPages; page++) {
+  for (let page = 1; page <= effectiveMaxPages; page++) {
     if (runnerStopRequested) return { stopped: true };
 
     let tabInfo;
@@ -884,13 +888,13 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
       skuIndex,
       skuTotal,
       currentPage: page,
-      maxPages: cfg.maxPages,
+      maxPages: effectiveMaxPages,
       pdpDone: 0,
       pdpTotal: 0,
-      message: `${prefix}Trang ${page}/${cfg.maxPages} — đang cuộn thu thập danh sách...`,
+      message: `${prefix}Trang ${page}/${effectiveMaxPages} — đang cuộn thu thập danh sách...`,
     });
 
-    const scrollRes = await sendTabMessageSafe(searchTabId, {
+    let scrollRes = await sendTabMessageSafe(searchTabId, {
       type: "AUTO_SCROLL_AND_COLLECT",
       options: cfg._scrollOptions || {},
     });
@@ -904,7 +908,70 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
       return { error: scrollRes.error || "Tab tìm kiếm chưa sẵn sàng (hãy F5 tab Shopee)." };
     }
 
+    if (
+      page === 1 &&
+      cfg.maxPages > 1 &&
+      !reloadedSinglePageOnce &&
+      (scrollRes.totalPages === 1 || scrollRes.reachedEnd)
+    ) {
+      reloadedSinglePageOnce = true;
+      await updateRunnerState({
+        message: `${prefix}Chỉ thấy 1 trang — tải lại 1 lần để kiểm tra số trang thực...`,
+      });
+      const reloadDelay = Number(cfg._reloadDelayMs) >= 0 ? Number(cfg._reloadDelayMs) : 1200;
+      if (!(await sleepWithStop(reloadDelay))) return { stopped: true };
+
+      await chrome.tabs.reload(searchTabId);
+      const loadRes = await waitForTabComplete(searchTabId, 15000);
+      if (loadRes.challengeDetected) {
+        return { challengeDetected: true, url: loadRes.url };
+      }
+      if (loadRes.stopped || runnerStopRequested) return { stopped: true };
+      const postNavWait = Number(cfg._postNavWaitMs) >= 0 ? Number(cfg._postNavWaitMs) : 2200;
+      if (!(await sleepWithStop(postNavWait))) return { stopped: true };
+
+      try {
+        tabInfo = await chrome.tabs.get(searchTabId);
+      } catch (_) {
+        return { stopped: true, reason: "Tab tìm kiếm đã bị đóng." };
+      }
+      if (!tabInfo) return { stopped: true, reason: "Tab tìm kiếm đã bị đóng." };
+      if (isChallengeOrLoginUrl(tabInfo.url)) {
+        return { challengeDetected: true, url: tabInfo.url };
+      }
+
+      scrollRes = await sendTabMessageSafe(searchTabId, {
+        type: "AUTO_SCROLL_AND_COLLECT",
+        options: cfg._scrollOptions || {},
+      });
+      if (scrollRes.challengeDetected) {
+        return { challengeDetected: true, reason: scrollRes.reason };
+      }
+      if (runnerStopRequested || scrollRes.stopped) {
+        return { stopped: true };
+      }
+      if (!scrollRes.ok) {
+        return { error: scrollRes.error || "Tab tìm kiếm chưa sẵn sàng sau khi tải lại." };
+      }
+    }
+
+    if (typeof scrollRes.totalPages === "number" && scrollRes.totalPages >= 1) {
+      effectiveMaxPages = Math.min(cfg.maxPages, scrollRes.totalPages);
+      await updateRunnerState({ maxPages: effectiveMaxPages });
+    } else if (scrollRes.reachedEnd) {
+      effectiveMaxPages = page;
+      await updateRunnerState({ maxPages: effectiveMaxPages });
+    }
+
     const links = Array.isArray(scrollRes.links) ? scrollRes.links : [];
+    const pageSig = `${tabInfo.url || ""}|${links.slice(0, 5).map((l) => l.itemId).join(",")}`;
+    if (page > 1 && prevPageSig && pageSig === prevPageSig) {
+      effectiveMaxPages = page - 1;
+      await updateRunnerState({ maxPages: effectiveMaxPages });
+      break;
+    }
+    prevPageSig = pageSig;
+
     if (cfg.openPdp && links.length > 0) {
       const freshState = await getState();
       const queue = selectPdpLinks(links, freshState, cfg);
@@ -914,7 +981,7 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
           phase: "pdp",
           pdpDone: 0,
           pdpTotal: queue.length,
-          message: `${prefix}Trang ${page}/${cfg.maxPages} — mở nền SP 0/${queue.length}...`,
+          message: `${prefix}Trang ${page}/${effectiveMaxPages} — mở nền SP 0/${queue.length}...`,
         });
 
         for (let i = 0; i < queue.length; i += cfg.concurrency) {
@@ -935,7 +1002,7 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
             pdpDone,
             pdpTotal: queue.length,
             tabsClosed: (curState.autoRunner.tabsClosed || 0) + closedInChunk,
-            message: `${prefix}Trang ${page}/${cfg.maxPages} — mở/đóng SP ${pdpDone}/${queue.length}`,
+            message: `${prefix}Trang ${page}/${effectiveMaxPages} — mở/đóng SP ${pdpDone}/${queue.length}`,
           });
 
           if (runnerStopRequested) return { stopped: true };
@@ -951,18 +1018,22 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
     if (curAfterPdp.autoSync && curAfterPdp.token) {
       await updateRunnerState({
         phase: "syncing",
-        message: `${prefix}Trang ${page}/${cfg.maxPages} — đồng bộ dữ liệu về ERP...`,
+        message: `${prefix}Trang ${page}/${effectiveMaxPages} — đồng bộ dữ liệu về ERP...`,
       });
       await syncUnsyncedItems(false).catch(() => {});
     }
 
-    if (page < cfg.maxPages && !runnerStopRequested) {
+    pagesCompleted = page;
+
+    if (page < effectiveMaxPages && !runnerStopRequested) {
       if (scrollRes.reachedEnd || links.length === 0) {
+        effectiveMaxPages = page;
+        await updateRunnerState({ maxPages: effectiveMaxPages });
         break;
       }
       await updateRunnerState({
         phase: "next_page",
-        message: `${prefix}Chờ chuyển sang trang ${page + 1}/${cfg.maxPages}...`,
+        message: `${prefix}Chờ chuyển sang trang ${page + 1}/${effectiveMaxPages}...`,
       });
       const okWait = await sleepWithStop(jitterMs(cfg.delaySec * 1000));
       if (!okWait) return { stopped: true };
@@ -972,6 +1043,8 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
         return { challengeDetected: true, reason: navRes.reason };
       }
       if (!navRes.ok) {
+        effectiveMaxPages = page;
+        await updateRunnerState({ maxPages: effectiveMaxPages });
         break;
       }
 
@@ -989,7 +1062,7 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
       }
     }
   }
-  return { ok: true };
+  return { ok: true, pagesCompleted, effectiveMaxPages };
 }
 
 async function finishRunnerOutcome(outcome, successMsg) {
@@ -1062,6 +1135,9 @@ async function startAutoCurrentTab(configOverride) {
     ...(configOverride && configOverride._postNavWaitMs !== undefined
       ? { _postNavWaitMs: configOverride._postNavWaitMs }
       : {}),
+    ...(configOverride && configOverride._reloadDelayMs !== undefined
+      ? { _reloadDelayMs: configOverride._reloadDelayMs }
+      : {}),
     ...(configOverride && configOverride._scrollOptions
       ? { _scrollOptions: configOverride._scrollOptions }
       : {}),
@@ -1089,7 +1165,12 @@ async function startAutoCurrentTab(configOverride) {
   activeRunnerPromise = (async () => {
     try {
       const outcome = await runAutoBrowseOnTab(tab.id, cfg, { skuIndex: 1, skuTotal: 1 });
-      await finishRunnerOutcome(outcome, `Hoàn thành duyệt tab hiện tại (${cfg.maxPages} trang)`);
+      const donePages = (outcome && outcome.pagesCompleted) || cfg.maxPages;
+      const totalPagesShown = (outcome && outcome.effectiveMaxPages) || cfg.maxPages;
+      await finishRunnerOutcome(
+        outcome,
+        `Hoàn thành duyệt tab hiện tại (${donePages}/${totalPagesShown} trang)`
+      );
     } catch (err) {
       await finishRunnerOutcome({ error: err.message || String(err) }, "");
     } finally {
@@ -1116,6 +1197,9 @@ async function startAutoSkuBatch({ platform = "shopee", skuCodes = null, config 
       : {}),
     ...(config && config._postNavWaitMs !== undefined
       ? { _postNavWaitMs: config._postNavWaitMs }
+      : {}),
+    ...(config && config._reloadDelayMs !== undefined
+      ? { _reloadDelayMs: config._reloadDelayMs }
       : {}),
     ...(config && config._scrollOptions ? { _scrollOptions: config._scrollOptions } : {}),
   };

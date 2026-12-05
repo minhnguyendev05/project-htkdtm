@@ -343,20 +343,96 @@
     let reachedEnd = false;
     let hasNextPage = false;
     let fallbackNextUrl = null;
+    let currentPage = 1;
+    let totalPages = null;
 
     if (platform === "shopee" && typeof document !== "undefined" && document.querySelector) {
+      let urlPage = 1;
+      try {
+        const curUrl = new URL(window.location.href);
+        if (curUrl.pathname.includes("/search") || curUrl.searchParams.has("keyword")) {
+          const p = Number.parseInt(curUrl.searchParams.get("page") || "0", 10);
+          if (Number.isFinite(p) && p >= 0) urlPage = p + 1;
+        }
+      } catch (_) {}
+      currentPage = urlPage;
+
+      let miniCur = null;
+      let miniTotal = null;
+      const miniCurEl = document.querySelector(".shopee-mini-page-controller__current");
+      const miniTotalEl = document.querySelector(".shopee-mini-page-controller__total");
+      if (miniCurEl && miniTotalEl) {
+        const c = Number.parseInt((miniCurEl.innerText || miniCurEl.textContent || "").trim(), 10);
+        const t = Number.parseInt((miniTotalEl.innerText || miniTotalEl.textContent || "").trim(), 10);
+        if (Number.isFinite(c) && c >= 1) miniCur = c;
+        if (Number.isFinite(t) && t >= 1) miniTotal = t;
+      } else {
+        const stateEl = document.querySelector(".shopee-mini-page-controller__state");
+        if (stateEl) {
+          const m = (stateEl.innerText || stateEl.textContent || "").trim().match(/(\d+)\s*\/\s*(\d+)/);
+          if (m) {
+            miniCur = Number.parseInt(m[1], 10);
+            miniTotal = Number.parseInt(m[2], 10);
+          }
+        }
+      }
+
       const btn = document.querySelector(
         'button.shopee-icon-button--right, a.shopee-icon-button--right, button.shopee-mini-page-controller__next-btn, button[aria-label*="Next" i]'
       );
-      if (btn) {
-        if (isElementDisabled(btn)) {
-          reachedEnd = true;
-        } else {
+      const container =
+        document.querySelector(".shopee-page-controller") || (btn && btn.parentElement) || null;
+      const pageNums = [];
+      let hasEllipsis = false;
+      let activeBtnPage = null;
+
+      if (container && container.querySelectorAll) {
+        for (const node of container.querySelectorAll("button, a")) {
+          const txt = String(node.innerText ?? node.textContent ?? "").trim();
+          if (txt === "..." || txt === "…") {
+            hasEllipsis = true;
+          } else if (/^\d+$/.test(txt)) {
+            const num = Number.parseInt(txt, 10);
+            if (Number.isFinite(num) && num >= 1) {
+              pageNums.push(num);
+              const cls = String(node.className || "");
+              const ariaCur = node.getAttribute && node.getAttribute("aria-current");
+              if (cls.includes("shopee-button-solid--primary") || ariaCur === "true" || ariaCur === "page") {
+                activeBtnPage = num;
+              }
+            }
+          }
+        }
+      }
+
+      const maxNum = pageNums.length > 0 ? Math.max(...pageNums) : 0;
+      if (miniTotal !== null && miniTotal >= 1) {
+        totalPages = Math.max(miniTotal, maxNum);
+      } else if (pageNums.length > 0 && !hasEllipsis) {
+        totalPages = maxNum;
+      }
+
+      if (miniCur !== null && miniCur >= 1) {
+        currentPage = miniCur;
+      } else if (activeBtnPage !== null) {
+        currentPage = activeBtnPage;
+      }
+
+      if (totalPages !== null && currentPage >= totalPages) {
+        reachedEnd = true;
+        hasNextPage = false;
+        nextBtn = null;
+        fallbackNextUrl = null;
+      } else if (btn && isElementDisabled(btn)) {
+        reachedEnd = true;
+        hasNextPage = false;
+        fallbackNextUrl = null;
+        if (totalPages === null) totalPages = currentPage;
+      } else {
+        if (btn) {
           nextBtn = btn;
           hasNextPage = true;
         }
-      }
-      if (!reachedEnd) {
         try {
           const u = new URL(window.location.href);
           if (u.pathname.includes("/search") || u.searchParams.has("keyword")) {
@@ -371,15 +447,41 @@
       }
     } else if (platform === "lazada" && typeof document !== "undefined" && document.querySelector) {
       const li = document.querySelector("li.ant-pagination-next");
-      if (li) {
-        if (isElementDisabled(li)) {
-          reachedEnd = true;
-        } else {
+      const itemEls = document.querySelectorAll("li.ant-pagination-item");
+      const pageNums = [];
+      let activeNum = null;
+      for (const el of itemEls) {
+        const num = Number.parseInt(String(el.innerText ?? el.textContent ?? "").trim(), 10);
+        if (Number.isFinite(num) && num >= 1) {
+          pageNums.push(num);
+          if (String(el.className || "").includes("ant-pagination-item-active")) {
+            activeNum = num;
+          }
+        }
+      }
+      const hasEllipsis = Boolean(document.querySelector("li.ant-pagination-jump-next"));
+      if (pageNums.length > 0 && !hasEllipsis) {
+        totalPages = Math.max(...pageNums);
+      }
+      if (activeNum !== null) {
+        currentPage = activeNum;
+      } else {
+        try {
+          const curU = new URL(window.location.href);
+          const p = Number.parseInt(curU.searchParams.get("page") || "1", 10);
+          if (Number.isFinite(p) && p >= 1) currentPage = p;
+        } catch (_) {}
+      }
+
+      if ((totalPages !== null && currentPage >= totalPages) || (li && isElementDisabled(li))) {
+        reachedEnd = true;
+        hasNextPage = false;
+        if (totalPages === null) totalPages = currentPage;
+      } else {
+        if (li) {
           nextBtn = li.querySelector("button, a") || li;
           hasNextPage = true;
         }
-      }
-      if (!reachedEnd) {
         try {
           const u = new URL(window.location.href);
           const cur = Number.parseInt(u.searchParams.get("page") || "1", 10);
@@ -392,7 +494,7 @@
       }
     }
 
-    return { hasNextPage, reachedEnd, nextBtn, fallbackNextUrl };
+    return { hasNextPage, reachedEnd, currentPage, totalPages, nextBtn, fallbackNextUrl };
   }
 
   function goToNextPage() {
@@ -481,6 +583,8 @@
             links,
             hasNextPage: pag.hasNextPage,
             reachedEnd: pag.reachedEnd,
+            currentPage: pag.currentPage,
+            totalPages: pag.totalPages,
           });
           return;
         }
@@ -507,6 +611,8 @@
             links,
             hasNextPage: pag.hasNextPage,
             reachedEnd: pag.reachedEnd,
+            currentPage: pag.currentPage,
+            totalPages: pag.totalPages,
           });
         }, settleMs);
       };
@@ -1089,6 +1195,17 @@
     }
     if (msg && msg.type === "GO_NEXT_PAGE") {
       sendResponse(goToNextPage());
+      return true;
+    }
+    if (msg && msg.type === "GET_PAGINATION_STATE") {
+      const pag = findPaginationState();
+      sendResponse({
+        ok: true,
+        hasNextPage: pag.hasNextPage,
+        reachedEnd: pag.reachedEnd,
+        currentPage: pag.currentPage,
+        totalPages: pag.totalPages,
+      });
       return true;
     }
     return false;
