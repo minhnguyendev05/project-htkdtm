@@ -9,10 +9,13 @@
   if (!platform) return;
 
   const sentFingerprints = new Map();
+  const bridgePageItems = new Map();
+  let bridgeItemsHref = window.location.href;
   let scanTimer = null;
   let scrollTimer = null;
   let smoothScrollTimer = null;
   let isSmoothScrolling = false;
+  let autoScrollAborted = false;
   let domObserver = null;
   let extensionInvalidated = false;
   let lastScannedHref = window.location.href;
@@ -202,10 +205,349 @@
     return toSend.length;
   }
 
+  function recordBridgePageItems(items) {
+    if (window.location.href !== bridgeItemsHref) {
+      bridgePageItems.clear();
+      bridgeItemsHref = window.location.href;
+    }
+    for (const raw of items || []) {
+      const clean = H.sanitizeCapturedItem(raw);
+      if (!clean || !clean.url) continue;
+      const baseId = String(clean.itemId).split("_v")[0];
+      const key = `${clean.platform}:${baseId}`;
+      const prev = bridgePageItems.get(key);
+      bridgePageItems.set(key, {
+        key,
+        platform: clean.platform,
+        itemId: baseId,
+        shopId: clean.shopId || (prev && prev.shopId),
+        name: clean.name || (prev && prev.name) || "",
+        url: clean.url || (prev && prev.url),
+        priceVnd: clean.priceVnd || (prev && prev.priceVnd),
+        hasVariants: Boolean(
+          clean.hasVariants ||
+            (clean.priceMaxVnd && clean.priceMaxVnd > clean.priceVnd) ||
+            (prev && prev.hasVariants)
+        ),
+        shopName: clean.shopName || (prev && prev.shopName) || "",
+      });
+    }
+  }
+
+  function isChallengeOrLoginUrl(urlStr) {
+    return /(\/verify\/|\/captcha|\/buyer\/login|\/punish|x5secdata|login\?next=)/i.test(
+      String(urlStr || "")
+    );
+  }
+
+  function detectChallengeInDom() {
+    if (isChallengeOrLoginUrl(window.location.href)) {
+      return {
+        detected: true,
+        reason: "URL chuyển sang trang đăng nhập hoặc xác minh tài khoản.",
+      };
+    }
+    if (typeof document !== "undefined" && document.querySelector) {
+      const captchaEl = document.querySelector(
+        'iframe[src*="captcha" i], iframe[src*="turnstile" i], iframe[src*="recaptcha" i], iframe[src*="hcaptcha" i], [id*="captcha" i][class*="modal" i], .secsdk-captcha-drag-wrapper'
+      );
+      if (captchaEl) {
+        return {
+          detected: true,
+          reason: "Phát hiện khung xác minh CAPTCHA trên trang.",
+        };
+      }
+      if (document.body) {
+        const snippet = String(document.body.innerText || "").slice(0, 2500);
+        if (
+          /(xác minh tài khoản|trượt để xác minh|verify you are human|xác nhận bạn không phải robot|security verification|vui lòng đăng nhập tài khoản)/i.test(
+            snippet
+          )
+        ) {
+          return {
+            detected: true,
+            reason: "Phát hiện yêu cầu xác minh hoặc đăng nhập trên nội dung trang.",
+          };
+        }
+      }
+    }
+    return { detected: false };
+  }
+
+  function isProductPdpUrl(urlStr) {
+    const s = String(urlStr || "");
+    if (!s.startsWith("https://")) return false;
+    if (/shopee\.vn\/.*(?:-i\.\d+\.\d+|product\/\d+\/\d+)/i.test(s)) return true;
+    if (/lazada\.vn\/products\/.*-i\d+.*\.html/i.test(s)) return true;
+    if (/tiktok\.com\/(?:view\/)?product\/\d{8,}/i.test(s)) return true;
+    return false;
+  }
+
+  function collectVisiblePageLinks() {
+    const ownIds = extractIdsFromUrl(window.location.href);
+    const merged = new Map();
+
+    const addCandidate = (cand) => {
+      if (!cand || !cand.itemId) return;
+      const baseId = String(cand.itemId).split("_v")[0];
+      if (ownIds.itemId && baseId === String(ownIds.itemId)) return;
+      const plat = cand.platform || platform;
+      const cleanUrl = H.sanitizeMarketplaceUrl(cand.url, plat, cand.shopId, baseId);
+      if (!cleanUrl || !isProductPdpUrl(cleanUrl)) return;
+      const key = `${plat}:${baseId}`;
+      const prev = merged.get(key);
+      merged.set(key, {
+        key,
+        platform: plat,
+        itemId: baseId,
+        name: cand.name || (prev && prev.name) || "",
+        url: cleanUrl,
+        priceVnd: cand.priceVnd || (prev && prev.priceVnd) || null,
+        hasVariants: Boolean(
+          cand.hasVariants ||
+            (cand.priceMaxVnd && cand.priceMaxVnd > cand.priceVnd) ||
+            (prev && prev.hasVariants)
+        ),
+        shopName: cand.shopName || (prev && prev.shopName) || "",
+      });
+    };
+
+    if (window.location.href === bridgeItemsHref) {
+      for (const item of bridgePageItems.values()) addCandidate(item);
+    }
+
+    const domCandidates =
+      platform === "shopee"
+        ? extractShopeeCards()
+        : platform === "lazada"
+          ? extractLazadaCards()
+          : platform === "tiktok_shop"
+            ? extractTikTokItems()
+            : [];
+    for (const item of domCandidates) addCandidate(item);
+
+    return Array.from(merged.values());
+  }
+
+  function isElementDisabled(el) {
+    if (!el) return true;
+    if (el.disabled) return true;
+    if (el.getAttribute && el.getAttribute("aria-disabled") === "true") return true;
+    const cls = String(el.className || "");
+    if (/disabled/i.test(cls)) return true;
+    return false;
+  }
+
+  function findPaginationState() {
+    let nextBtn = null;
+    let reachedEnd = false;
+    let hasNextPage = false;
+    let fallbackNextUrl = null;
+
+    if (platform === "shopee" && typeof document !== "undefined" && document.querySelector) {
+      const btn = document.querySelector(
+        'button.shopee-icon-button--right, a.shopee-icon-button--right, button.shopee-mini-page-controller__next-btn, button[aria-label*="Next" i]'
+      );
+      if (btn) {
+        if (isElementDisabled(btn)) {
+          reachedEnd = true;
+        } else {
+          nextBtn = btn;
+          hasNextPage = true;
+        }
+      }
+      if (!reachedEnd) {
+        try {
+          const u = new URL(window.location.href);
+          if (u.pathname.includes("/search") || u.searchParams.has("keyword")) {
+            const cur = Number.parseInt(u.searchParams.get("page") || "0", 10);
+            if (Number.isFinite(cur) && cur >= 0) {
+              u.searchParams.set("page", String(cur + 1));
+              fallbackNextUrl = u.toString();
+              hasNextPage = true;
+            }
+          }
+        } catch (_) {}
+      }
+    } else if (platform === "lazada" && typeof document !== "undefined" && document.querySelector) {
+      const li = document.querySelector("li.ant-pagination-next");
+      if (li) {
+        if (isElementDisabled(li)) {
+          reachedEnd = true;
+        } else {
+          nextBtn = li.querySelector("button, a") || li;
+          hasNextPage = true;
+        }
+      }
+      if (!reachedEnd) {
+        try {
+          const u = new URL(window.location.href);
+          const cur = Number.parseInt(u.searchParams.get("page") || "1", 10);
+          if (Number.isFinite(cur) && cur >= 1) {
+            u.searchParams.set("page", String(cur + 1));
+            fallbackNextUrl = u.toString();
+            hasNextPage = true;
+          }
+        } catch (_) {}
+      }
+    }
+
+    return { hasNextPage, reachedEnd, nextBtn, fallbackNextUrl };
+  }
+
+  function goToNextPage() {
+    const challenge = detectChallengeInDom();
+    if (challenge.detected) {
+      return { ok: false, challengeDetected: true, reason: challenge.reason };
+    }
+    const pag = findPaginationState();
+    if (pag.reachedEnd) {
+      return { ok: false, reachedEnd: true };
+    }
+    if (pag.nextBtn && typeof pag.nextBtn.click === "function") {
+      try {
+        if (typeof pag.nextBtn.scrollIntoView === "function") {
+          pag.nextBtn.scrollIntoView({ block: "center", behavior: "smooth" });
+        }
+        pag.nextBtn.click();
+        return { ok: true, method: "click" };
+      } catch (_) {}
+    }
+    if (pag.fallbackNextUrl) {
+      return { ok: true, method: "url", nextUrl: pag.fallbackNextUrl };
+    }
+    return { ok: false, reachedEnd: true };
+  }
+
+  function autoScrollAndCollect(options = {}) {
+    return new Promise((resolve) => {
+      if (extensionInvalidated || !document.body) {
+        resolve({ ok: false, stopped: true, challengeDetected: false, links: [] });
+        return;
+      }
+      const initialChallenge = detectChallengeInDom();
+      if (initialChallenge.detected) {
+        resolve({
+          ok: false,
+          stopped: false,
+          challengeDetected: true,
+          reason: initialChallenge.reason,
+          links: [],
+        });
+        return;
+      }
+
+      stopSmoothScroll();
+      autoScrollAborted = false;
+      isSmoothScrolling = true;
+      showCustomToast("ERP Clipper: Đang tự cuộn thu thập trang...");
+      try {
+        window.scrollTo(0, 0);
+      } catch (_) {}
+
+      const stepDelayMs = Number(options.stepDelayMs) > 0 ? Number(options.stepDelayMs) : 360;
+      const settleMs = Number(options.settleMs) >= 0 ? Number(options.settleMs) : 650;
+      const maxSteps = Number(options.maxSteps) > 0 ? Number(options.maxSteps) : 36;
+      let stepCount = 0;
+      let stagnantTicks = 0;
+      let lastScrollY = window.scrollY;
+      let lastHeight = document.documentElement ? document.documentElement.scrollHeight : 0;
+
+      const finish = (stopped, challenge) => {
+        if (smoothScrollTimer) {
+          window.clearInterval(smoothScrollTimer);
+          smoothScrollTimer = null;
+        }
+        isSmoothScrolling = false;
+        if (challenge && challenge.detected) {
+          showCustomToast("ERP Clipper: Tạm dừng — cần xác minh/đăng nhập");
+          resolve({
+            ok: false,
+            stopped: false,
+            challengeDetected: true,
+            reason: challenge.reason,
+            links: [],
+          });
+          return;
+        }
+        if (stopped) {
+          runDomScan(false);
+          const links = collectVisiblePageLinks();
+          const pag = findPaginationState();
+          resolve({
+            ok: true,
+            stopped: true,
+            challengeDetected: false,
+            links,
+            hasNextPage: pag.hasNextPage,
+            reachedEnd: pag.reachedEnd,
+          });
+          return;
+        }
+        window.setTimeout(() => {
+          const postChallenge = detectChallengeInDom();
+          if (postChallenge.detected) {
+            resolve({
+              ok: false,
+              stopped: false,
+              challengeDetected: true,
+              reason: postChallenge.reason,
+              links: [],
+            });
+            return;
+          }
+          runDomScan(false);
+          const links = collectVisiblePageLinks();
+          const pag = findPaginationState();
+          showCustomToast(`ERP Clipper: Đã cuộn xong (${links.length} SP)`);
+          resolve({
+            ok: true,
+            stopped: autoScrollAborted,
+            challengeDetected: false,
+            links,
+            hasNextPage: pag.hasNextPage,
+            reachedEnd: pag.reachedEnd,
+          });
+        }, settleMs);
+      };
+
+      smoothScrollTimer = window.setInterval(() => {
+        if (autoScrollAborted || !isSmoothScrolling || extensionInvalidated) {
+          finish(true, null);
+          return;
+        }
+        const ch = detectChallengeInDom();
+        if (ch.detected) {
+          finish(false, ch);
+          return;
+        }
+        stepCount += 1;
+        window.scrollBy({ top: 480, behavior: "smooth" });
+        if (stepCount % 2 === 0) runDomScan(false);
+
+        const curY = window.scrollY;
+        const curHeight = document.documentElement ? document.documentElement.scrollHeight : 0;
+        const atBottom = curY + window.innerHeight >= curHeight - 24;
+        if (atBottom && Math.abs(curY - lastScrollY) < 4 && curHeight === lastHeight) {
+          stagnantTicks += 1;
+        } else {
+          stagnantTicks = 0;
+        }
+        lastScrollY = curY;
+        lastHeight = curHeight;
+
+        if (stagnantTicks >= 3 || stepCount >= maxSteps) {
+          finish(false, null);
+        }
+      }, stepDelayMs);
+    });
+  }
+
   // Receive passive MAIN-world JSON bridge events immediately at document_start
   window.addEventListener("message", (event) => {
     if (event.origin !== window.location.origin || !event.data) return;
     if (event.data.source === "ERP_CLIPPER_BRIDGE" && Array.isArray(event.data.items)) {
+      recordBridgePageItems(event.data.items);
       forwardItems(event.data.items, false);
     }
   });
@@ -725,6 +1067,28 @@
     }
     if (msg && msg.type === "GET_SCROLL_STATUS") {
       sendResponse({ ok: true, scrolling: isSmoothScrolling });
+      return true;
+    }
+    if (msg && msg.type === "CHECK_CHALLENGE") {
+      sendResponse({ ok: true, ...detectChallengeInDom() });
+      return true;
+    }
+    if (msg && msg.type === "AUTO_SCROLL_AND_COLLECT") {
+      autoScrollAndCollect(msg.options || {}).then((result) => {
+        try {
+          sendResponse(result);
+        } catch (_) {}
+      });
+      return true;
+    }
+    if (msg && msg.type === "AUTO_SCROLL_STOP") {
+      autoScrollAborted = true;
+      stopSmoothScroll("ERP Clipper: Đã dừng tự động");
+      sendResponse({ ok: true, scrolling: false });
+      return true;
+    }
+    if (msg && msg.type === "GO_NEXT_PAGE") {
+      sendResponse(goToNextPage());
       return true;
     }
     return false;

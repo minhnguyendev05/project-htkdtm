@@ -9,7 +9,7 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-title">ERP Price Clipper <span class="ver">v1.3.0</span></div>
+      <div class="brand-title">ERP Price Clipper <span class="ver">v1.4.0</span></div>
       <div class="brand-sub" id="authStatusText">Chưa kết nối ERP</div>
     </div>
     <div class="topbar-actions">
@@ -56,6 +56,63 @@
     </div>
   </section>
   <div id="syncBanner" class="sync-banner hidden"></div>
+  <div id="autoRunnerBar" class="auto-bar hidden">
+    <div id="autoRunnerText" class="auto-bar-text"></div>
+    <button id="stopAutoBtn" class="btn btn-danger hidden">Dừng ngay</button>
+    <button id="dismissAutoBtn" class="btn btn-secondary hidden">Ẩn</button>
+  </div>
+
+  <details id="autoSettingsBox" class="auto-settings">
+    <summary id="autoSettingsSummary">Cấu hình tự động (2 trang · delay 3.5s · SP thông minh)</summary>
+    <div class="auto-grid">
+      <label class="field">
+        <span>Số trang / SKU</span>
+        <select id="cfgMaxPages">
+          <option value="1">1 trang</option>
+          <option value="2" selected>2 trang</option>
+          <option value="3">3 trang</option>
+          <option value="5">5 trang</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Độ trễ (giây)</span>
+        <select id="cfgDelaySec">
+          <option value="2.5">2.5 giây</option>
+          <option value="3.5" selected>3.5 giây</option>
+          <option value="5">5.0 giây</option>
+          <option value="7">7.0 giây</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Chế độ mở SP nền</span>
+        <select id="cfgPdpMode">
+          <option value="smart" selected>Thông minh (SKU / phân loại)</option>
+          <option value="all">Tất cả SP trên trang</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Tab nền cùng lúc</span>
+        <select id="cfgConcurrency">
+          <option value="1">1 tab</option>
+          <option value="2" selected>2 tab</option>
+          <option value="3">3 tab</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Tối đa SP mở / trang</span>
+        <select id="cfgMaxPdpPerPage">
+          <option value="10">10 SP</option>
+          <option value="20" selected>20 SP</option>
+          <option value="40">40 SP</option>
+          <option value="60">60 SP</option>
+        </select>
+      </label>
+      <label class="cfg-check">
+        <input type="checkbox" id="cfgOpenPdp" checked />
+        <span>Tự mở &amp; đóng tab SP nền</span>
+      </label>
+    </div>
+  </details>
 
   <nav class="tabs">
     <button class="tab-btn active" data-tab="skus">Gợi ý tìm kiếm (<span id="skuTabCount">0</span>)</button>
@@ -81,6 +138,15 @@
         </select>
         <button id="openNextSkuBtn" class="btn btn-primary">Mở SKU tiếp theo chưa duyệt</button>
       </div>
+      <div class="row batch-bar">
+        <select id="batchSkuCountSelect" title="Số SKU chưa duyệt sẽ tự động chạy lần lượt">
+          <option value="3">3 SKU</option>
+          <option value="5" selected>5 SKU</option>
+          <option value="10">10 SKU</option>
+          <option value="0">Tất cả chưa duyệt</option>
+        </select>
+        <button id="startSkuBatchBtn" class="btn btn-accent">Tự chạy loạt SKU</button>
+      </div>
     </div>
     <div id="skuList" class="list"></div>
   </main>
@@ -96,6 +162,9 @@
       <div class="row action-row">
         <button id="smoothScrollBtn" class="btn btn-secondary" title="Cuộn mượt trang hiện tại để load đủ 60 sản phẩm (chạm chuột/phím là dừng ngay)">Cuộn trang này</button>
         <button id="closePdpTabsBtn" class="btn btn-secondary" title="Đóng các tab sản phẩm đã mở nền và đã bắt xong dữ liệu (trừ tab hiện tại)">Đóng tab SP xong (0)</button>
+      </div>
+      <div class="row">
+        <button id="startAutoTabBtn" class="btn btn-accent full-width" title="Tự cuộn trang hiện tại, mở/đóng các tab SP nền, sang trang tiếp và đồng bộ ERP">Tự chạy tab này (cuộn + mở/đóng SP + sang trang)</button>
       </div>
       <div class="filter-pills">
         <button class="pill active" data-platform="">Tất cả (<span id="countAll">0</span>)</button>

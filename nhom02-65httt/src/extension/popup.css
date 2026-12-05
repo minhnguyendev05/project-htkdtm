@@ -172,6 +172,15 @@ select {
   color: #ffffff;
 }
 
+.btn-accent {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.btn-accent:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
 .full-width {
   width: 100%;
 }
@@ -229,6 +238,105 @@ select {
   background: #fef2f2;
   color: #991b1b;
   border-color: #fecaca;
+}
+
+.auto-bar {
+  margin: 4px 10px 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  border: 1px solid #bfdbfe;
+}
+
+.auto-bar.running {
+  background: #eff6ff;
+  border-color: #60a5fa;
+  color: #1e40af;
+}
+
+.auto-bar.done {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+.auto-bar.error {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+
+.auto-bar.stopped {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.auto-bar-text {
+  flex: 1;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+.auto-bar .btn {
+  padding: 4px 8px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.auto-settings {
+  margin: 6px 10px 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 11px;
+}
+
+.auto-settings summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #334155;
+  user-select: none;
+}
+
+.auto-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 8px;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.auto-grid .field {
+  margin-bottom: 0;
+}
+
+.cfg-check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text);
+  cursor: pointer;
+  align-self: end;
+  padding-bottom: 5px;
+}
+
+.batch-bar select {
+  width: 120px;
+  flex-shrink: 0;
+}
+
+.batch-bar button {
+  flex: 1;
 }
 
 .tabs {
