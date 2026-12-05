@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import gzip
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
 from app.core.rbac import Role
 from app.models.erp import Category, Product
-from app.scripts.merge_extension_capture import merge_capture_file
+from app.models.market import CompetitorPrice, CompetitorPriceHistory
+from app.scripts.merge_extension_capture import (
+    export_db_extension_to_snapshot,
+    merge_capture_file,
+)
 from fastapi.testclient import TestClient
 
 
@@ -219,3 +223,69 @@ def test_crawler_ingest_cdp_accepts_extension_batch_payload(
     assert search_resp.status_code == 200
     assert search_resp.json()["meta"]["total"] == 1
     assert search_resp.json()["data"][0]["externalItemId"] == "17309988776655"
+
+
+def test_export_db_extension_to_snapshot_packs_shop_rating_and_history(
+    db_session,
+    tmp_path: Path,
+) -> None:
+    cat = Category(code="KEYBOARD", name="Bàn phím")
+    db_session.add(cat)
+    db_session.flush()
+    prod = Product(
+        sku_code="AKKO-3087",
+        name="Bàn phím cơ Akko 3087 RF",
+        brand="Akko",
+        model_code="3087",
+        category_id=cat.id,
+        current_price=Decimal("1290000.00"),
+        status="ACTIVE",
+    )
+    db_session.add(prod)
+    db_session.flush()
+
+    cp = CompetitorPrice(
+        product_id=prod.id,
+        sku_code=prod.sku_code,
+        product_name=prod.name,
+        competitor_name="AKKO STORE",
+        marketplace_code="SHOPEE",
+        source_type="PUBLIC_PAGE",
+        source_name="cdp",
+        source_url="https://shopee.vn/product/1622627191/27341131637",
+        external_item_id="27341131637",
+        raw_title="Bàn phím cơ AKKO 3087 RF Dragon Ball Z – Goku",
+        listed_price=Decimal("1690000.00"),
+        effective_price=Decimal("1350000.00"),
+        sold_count=5,
+        rating=None,
+        shop_rating=Decimal("4.92"),
+        confidence=Decimal("0.94"),
+        match_status="AUTO_MATCHED",
+        observed_at=datetime.now(UTC),
+    )
+    db_session.add(cp)
+    db_session.flush()
+    db_session.add(
+        CompetitorPriceHistory(
+            competitor_price_id=cp.id,
+            recorded_date=date(2026, 11, 29),
+            price=Decimal("1350000.00"),
+        )
+    )
+    db_session.commit()
+
+    snap_path = tmp_path / "packed_snapshot.json.gz"
+    bundle, exported_count, stats = export_db_extension_to_snapshot(
+        snapshot_path=snap_path,
+        db_session=db_session,
+    )
+    assert exported_count == 1
+    assert stats["added"] == 1
+    assert snap_path.exists()
+    row = bundle["items"][0]
+    assert row["sku_code"] == "AKKO-3087"
+    assert row["shop_rating"] == 4.92
+    assert row["rating"] is None
+    assert row["sold_count"] == 5
+    assert row["history"] == [{"date": "2026-11-29", "price": 1350000}]

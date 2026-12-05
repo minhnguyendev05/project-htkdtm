@@ -32,17 +32,22 @@ SAMPLE_PATH = (
 )
 
 _TIKI_EXTRA_QUERIES: tuple[tuple[str, int], ...] = (
-    ("chuot khong day logitech", 2),
-    ("chuot gaming razer logitech", 2),
-    ("ban phim co keychron akko", 2),
-    ("tai nghe bluetooth sony jbl", 2),
+    ("chuot khong day logitech", 3),
+    ("chuot gaming razer logitech", 3),
+    ("ban phim co keychron akko", 3),
+    ("ban phim logitech", 2),
+    ("tai nghe bluetooth sony jbl", 3),
     ("loa bluetooth jbl marshall", 2),
-    ("pin sac du phong anker baseus", 2),
-    ("cu sac nhanh gan anker ugreen", 2),
-    ("o cung ssd samsung sandisk kingston", 2),
+    ("pin sac du phong anker baseus", 3),
+    ("cu sac nhanh gan anker ugreen", 3),
+    ("hub chuyen doi ugreen", 2),
+    ("o cung ssd samsung sandisk kingston", 3),
     ("router wifi 6 tp link xiaomi", 2),
-    ("camera wifi tapo xiaomi", 1),
-    ("phan mem ban quyen kaspersky microsoft", 1),
+    ("camera wifi tapo xiaomi", 2),
+    ("webcam logitech", 2),
+    ("vong deo tay xiaomi band", 2),
+    ("gia do laptop baseus", 2),
+    ("phan mem ban quyen kaspersky microsoft", 2),
 )
 
 _SEARCH_KEYWORD_OVERRIDES: dict[str, str] = {
@@ -62,6 +67,7 @@ _MODEL_MATCH_ALIASES: dict[str, tuple[str, ...]] = {
     "LOGI-MXA3S": ("mx anywhere 3s",),
     "LOGI-MXM3S": ("mx master 3s",),
     "LOGI-MXKEYS-S": ("mx keys s",),
+    "ASUS-IMPACT3": ("impact iii", "impact 3"),
     "ANKER-312-20W": ("anker 312", "a2671"),
     "ANKER-NANO-65W": ("nano ii 65w", "nano 2 65w", "a2667"),
     "ANKER-PRIME-67W": ("prime 67w", "a2669"),
@@ -78,22 +84,28 @@ _MODEL_MATCH_ALIASES: dict[str, tuple[str, ...]] = {
 
 _ACCESSORY_REJECT_TOKENS = (
     "lot chuot",
+    "pad chuot",
     "tam lot",
     "tui dung",
     "hop dung",
     "bao da",
     "mieng dan",
     "day deo",
-    "keycap",
-    "switch",
     "dem tai",
     "vo boc",
     "vo lung",
     "in 3d",
     "case silicon",
+    "case ban phim",
+    "kit ban phim",
+    "bo keycap",
     "chan de",
     "pin thay the",
 )
+
+_SPEC_OR_ACCESSORY_TOKENS = ("keycap", "switch")
+
+_KNOWN_BRANDS: frozenset[str] = frozenset(normalize_name(row[2]) for row in SKUS_SEED)
 
 _LAZADA_URLS: tuple[tuple[str, str], ...] = (
     (
@@ -108,12 +120,93 @@ _LAZADA_URLS: tuple[tuple[str, str], ...] = (
         "LOGI-G213",
         "https://www.lazada.vn/products/ban-phim-gaming-logitech-g213-prodigy-rgb-i1249690979.html",
     ),
+    (
+        "LOGI-MXM3S",
+        "https://www.lazada.vn/products/-i1986918923-s9200618135.html",
+    ),
+    (
+        "KEYC-K2P",
+        "https://www.lazada.vn/products/ban-phim-co-khong-day-keychron-k2-v2-24-ghz-bluetooth-52-thay-the-nong-type-c-trang-k2h-q1-hang-chinh-hang-i3052827631-s14687866379.html",
+    ),
+    (
+        "SAMS-EVO-128",
+        "https://www.lazada.vn/products/th-nh-microsdxc-samsung-evo-plus-128gb-u3-4k-r160mbs-w60mbs-km-adapter-trng-i1934737.html",
+    ),
+    (
+        "XIAOMI-BAND9",
+        "https://www.lazada.vn/products/khuyen-mai-dac-biet-vong-deo-tay-thong-minh-xiaomi-mi-band-9-blue-nang-cap-kha-nang-theo-doi-giac-ngu-toan-dien-cai-thien-kha-nang-theo-doi-nhip-tim-va-spo-ho-tro-hon-150-che-do-the-thao-i3085514801.html",
+    ),
+    (
+        "LOGI-C270",
+        "https://www.lazada.vn/products/webcam-logitech-c270c270i-hd-720-chinh-hang-logitech-moi-100-i1512551616.html",
+    ),
+    (
+        "LOGI-MK295",
+        "https://www.lazada.vn/products/bn-phm-chut-logitech-mk295-silent-yn-lng-kt-ni-khng-dy-usb-24ghz-bo-hnh-12-thng-i1001646456.html",
+    ),
+    (
+        "LOGI-M650",
+        "https://www.lazada.vn/products/-i298500998-s12591493273.html",
+    ),
+    (
+        "KASP-PLUS-1D",
+        "https://www.lazada.vn/products/phn-mm-kaspersky-plus-1pc1nm-i3141000547.html",
+    ),
+    (
+        "RAZER-DA-ESS",
+        "https://www.lazada.vn/products/razer-deathadder-essential-quang-hoc-6400-dpi-5-nut-lap-trinh-cong-tac-co-led-don-dem-hong-cao-su-i2138686859.html",
+    ),
+    (
+        "LOGI-MXKEYS-S",
+        "https://www.lazada.vn/products/ban-phim-khong-day-logitech-mx-keys-s-hang-chinh-hang-i2364671916.html",
+    ),
+    (
+        "SONY-CH520",
+        "https://www.lazada.vn/products/tai-nghe-chup-tai-bluetooth-sony-wh-ch520-dsee-pin-50h-bluetooth-52-sbc-aac-am-thanh-manh-me-chi-tiet-co-micro-dam-thoai-i2315644108.html",
+    ),
+    (
+        "SONY-CH520",
+        "https://www.lazada.vn/products/tai-nghe-chup-tai-bluetooth-sony-wh-ch520-hang-chinh-hang-thoi-gian-su-dung-len-den-50-gio-cong-nghe-ky-thuat-so-dsee-ket-noi-voi-2-thiet-bi-bluetooth-cung-luc-i2305650073.html",
+    ),
+    (
+        "ANKER-NANO-65W",
+        "https://www.lazada.vn/products/cu-sac-nhanh-anker-65w-nano-ii-3-cong-a2667-ho-tro-sac-pdiq-30-cho-laptop-bao-hanh-12-thang-i2552592970.html",
+    ),
+    (
+        "SAMS-T7-1TB",
+        "https://www.lazada.vn/products/o-cung-ssd-di-dong-samsung-t7-shield-1tb-usb-32-gen-2-bao-hanh-3-nam-1-doi-1-i2024616690.html",
+    ),
+    (
+        "KING-NV2-500",
+        "https://www.lazada.vn/products/ssd-kingston-nv2-500gb-m2-2280-pcie-gen-40-nvme-snv2s500g-i2518975262.html",
+    ),
+    (
+        "TPLINK-AX23",
+        "https://www.lazada.vn/products/bo-phat-wifi-6-tp-link-archer-ax23-router-wifi-bang-tan-kep-ax1800-mbps-4-ang-ten-sieu-manh-wifi-6-the-he-moi-quan-ly-de-dang-qua-app-i2659884162.html",
+    ),
+    (
+        "TPLINK-AX23",
+        "https://www.lazada.vn/products/bo-phat-wifi-6-tp-link-archer-ax23-ax1800-router-wi-fi-6-bang-tan-kep-chinh-hang-full-vat-i3271117437-s15796475474.html",
+    ),
+    (
+        "TPLINK-C210",
+        "https://www.lazada.vn/products/camera-wifi-trong-nha-tapo-c210-3mp-xoay-360-do-dam-thoai-hai-chieu-phat-hien-chuyen-dong-canh-bao-den-i13434054677-s117209689559.html",
+    ),
+)
+
+_JSON_STORE_SOURCES: tuple[tuple[str, str, str, str, int, str], ...] = (
+    ("memoryzone.com.vn", "memoryzone_vn", "MemoryZone Official", "mz", 35, "alias"),
+    ("xgear.net", "xgear_vn", "XGear Official", "xg", 25, "products"),
+    ("playzone.vn", "playzone_vn", "PlayZone Official", "pz", 20, "products"),
+    ("apshop.vn", "apshop_vn", "APShop Gaming Gear", "ap", 20, "products"),
+    ("anker.vn", "anker_vn", "Anker Vietnam Official", "ank", 12, "products"),
+    ("baseus.vn", "baseus_vn", "Baseus Vietnam Official", "bs", 15, "products"),
 )
 
 
 def _make_client() -> httpx.Client:
     return httpx.Client(
-        timeout=15.0,
+        timeout=httpx.Timeout(8.0, connect=4.0),
         follow_redirects=True,
         verify=False,
         headers={
@@ -129,7 +222,13 @@ def _parse_vnd(raw: Any) -> int | None:
     if isinstance(raw, int | float):
         val = int(round(float(raw)))
         return val if val > 0 else None
-    digits = re.sub(r"[^\d]", "", str(raw))
+    text = str(raw).strip()
+    if not text:
+        return None
+    if re.fullmatch(r"\d+\.\d{1,2}", text):
+        val = int(round(float(text)))
+        return val if val > 0 else None
+    digits = re.sub(r"[^\d]", "", text)
     if not digits:
         return None
     val = int(digits)
@@ -371,14 +470,23 @@ def _crawl_shopee_via_lichsugia_keyword(
     return out
 
 
-def _crawl_memoryzone_catalog(client: httpx.Client, *, max_pages: int = 35) -> list[dict[str, Any]]:
-    """Crawl MemoryZone JSON catalog API (50 real tech products per page)."""
+def _crawl_json_store_catalog(
+    client: httpx.Client,
+    domain: str,
+    source_name: str,
+    competitor_name: str,
+    id_prefix: str,
+    *,
+    max_pages: int = 20,
+    url_mode: str = "products",
+) -> list[dict[str, Any]]:
+    """Crawl public Shopify/Haravan/Bizweb `/collections/all/products.json` catalogs."""
     out: list[dict[str, Any]] = []
     now_iso = datetime.now(UTC).isoformat()
     for page in range(1, max_pages + 1):
         try:
             r = client.get(
-                "https://memoryzone.com.vn/collections/all/products.json",
+                f"https://{domain}/collections/all/products.json",
                 params={"limit": 50, "page": page},
                 headers={"Accept": "application/json"},
             )
@@ -395,26 +503,36 @@ def _crawl_memoryzone_catalog(client: httpx.Client, *, max_pages: int = 35) -> l
             title = str(p.get("name") or p.get("title") or "").strip()
             variants = p.get("variants") or []
             v0 = variants[0] if variants and isinstance(variants[0], dict) else {}
-            eff = _parse_vnd(v0.get("price"))
+            eff = _parse_vnd(v0.get("price") if v0 else p.get("price"))
             if not title or not eff or eff < 20000:
                 continue
-            orig = _parse_vnd(v0.get("compare_at_price")) or eff
-            alias = str(p.get("alias") or p.get("handle") or "").lstrip("/")
-            full_url = (
-                f"https://memoryzone.com.vn/{alias}"
-                if alias
-                else "https://memoryzone.com.vn"
+            orig = (
+                _parse_vnd(
+                    (v0.get("compare_at_price") if v0 else None)
+                    or p.get("compare_at_price_max")
+                    or p.get("compare_at_price")
+                )
+                or eff
             )
-            ext_id = f"mz-{p.get('id') or normalize_name(title)[:40]}"
+            slug = str(p.get("alias") or p.get("handle") or "").lstrip("/")
+            if url_mode == "products" and p.get("handle"):
+                full_url = f"https://{domain}/products/{str(p['handle']).lstrip('/')}"
+            elif slug:
+                full_url = f"https://{domain}/{slug}"
+            else:
+                full_url = f"https://{domain}"
+            ext_id = f"{id_prefix}-{p.get('id') or normalize_name(title)[:40]}"
+            brand_raw = str(p.get("vendor") or "").strip()
+            brand = brand_raw if brand_raw and brand_raw.casefold() != "khác" else None
             out.append(
                 {
                     "marketplace_code": "WEBSITE",
                     "external_item_id": ext_id[:110],
                     "raw_title": title[:450],
-                    "brand": str(p.get("vendor") or "").strip() or None,
-                    "competitor_name": "MemoryZone Official",
+                    "brand": brand,
+                    "competitor_name": competitor_name,
                     "source_type": "API",
-                    "source_name": "memoryzone_vn",
+                    "source_name": source_name,
                     "source_url": full_url[:490],
                     "listed_price": max(orig, eff),
                     "effective_price": eff,
@@ -424,7 +542,80 @@ def _crawl_memoryzone_catalog(client: httpx.Client, *, max_pages: int = 35) -> l
                     "history": [{"date": now_iso[:10], "price": eff}],
                 }
             )
-        time.sleep(0.08)
+        time.sleep(0.06)
+    return out
+
+
+def _crawl_phongvu_keyword(
+    client: httpx.Client,
+    keyword: str,
+    *,
+    page_size: int = 20,
+) -> list[dict[str, Any]]:
+    """Crawl Phong Vũ public catalog search via Teko Discovery API."""
+    try:
+        r = client.post(
+            "https://discovery.tekoapis.com/api/v1/search",
+            json={
+                "terminalCode": "phongvu",
+                "query": keyword,
+                "page": 1,
+                "pageSize": page_size,
+            },
+            headers={"Accept": "application/json"},
+        )
+        if r.status_code != 200:
+            return []
+        prods = r.json().get("result", {}).get("products", [])
+    except Exception:
+        return []
+
+    out: list[dict[str, Any]] = []
+    now_iso = datetime.now(UTC).isoformat()
+    for entry in prods:
+        if not isinstance(entry, dict):
+            continue
+        pinfo = entry.get("productInfo") or {}
+        sku_id = pinfo.get("sku") or pinfo.get("skuId")
+        title = str(pinfo.get("name") or "").strip()
+        prices = entry.get("prices") or []
+        p0 = prices[0] if prices and isinstance(prices[0], dict) else {}
+        eff = _parse_vnd(p0.get("latestPrice") or p0.get("sellPrice") or p0.get("terminalPrice"))
+        if not sku_id or not title or not eff or eff < 20000:
+            continue
+        orig = _parse_vnd(p0.get("supplierRetailPrice")) or eff
+        brand_obj = pinfo.get("brand")
+        brand = (
+            str(brand_obj.get("name") or "").strip() or None
+            if isinstance(brand_obj, dict)
+            else None
+        )
+        canonical = str(pinfo.get("canonical") or pinfo.get("slug") or "").lstrip("/")
+        source_url = f"https://phongvu.vn/{canonical}" if canonical else "https://phongvu.vn"
+        avg_rating = entry.get("averageRating")
+        rating = (
+            min(5.0, round(float(avg_rating), 2))
+            if avg_rating and float(avg_rating) > 0
+            else None
+        )
+        out.append(
+            {
+                "marketplace_code": "WEBSITE",
+                "external_item_id": f"pv-{sku_id}"[:110],
+                "raw_title": title[:450],
+                "brand": brand,
+                "competitor_name": "Phong Vũ Official",
+                "source_type": "API",
+                "source_name": "phongvu_vn",
+                "source_url": source_url[:490],
+                "listed_price": max(orig, eff),
+                "effective_price": eff,
+                "sold_count": None,
+                "rating": rating,
+                "observed_at": now_iso,
+                "history": [{"date": now_iso[:10], "price": eff}],
+            }
+        )
     return out
 
 
@@ -455,6 +646,7 @@ def _crawl_lazada_live(client: httpx.Client) -> list[dict[str, Any]]:
                     "history": [{"date": now_iso[:10], "price": eff}],
                 }
             )
+            time.sleep(0.15)
         except Exception:
             continue
     return out
@@ -538,7 +730,11 @@ def _include_verified_poc_samples() -> list[dict[str, Any]]:
 def _is_likely_accessory(title_norm: str, erp_cat: str, model_norm: str) -> bool:
     if erp_cat == "POWER" and any(tok in title_norm for tok in ("cap", "day", "sac")):
         return False
-    return any(bad in title_norm and bad not in model_norm for bad in _ACCESSORY_REJECT_TOKENS)
+    if any(bad in title_norm and bad not in model_norm for bad in _ACCESSORY_REJECT_TOKENS):
+        return True
+    return not title_norm.startswith(("ban phim", "bo ban phim")) and any(
+        tok in title_norm and tok not in model_norm for tok in _SPEC_OR_ACCESSORY_TOKENS
+    )
 
 
 def _match_observation_to_sku(obs: dict[str, Any]) -> tuple[str | None, str, float, str | None]:
@@ -556,6 +752,15 @@ def _match_observation_to_sku(obs: dict[str, Any]) -> tuple[str | None, str, flo
         brand_erp_norm = normalize_name(brand)
         if brand_norm and brand_norm != brand_erp_norm and brand_erp_norm not in brand_norm:
             continue
+        brand_in_title = bool(re.search(rf"\b{re.escape(brand_erp_norm)}\b", title_norm))
+        brand_present = brand_in_title or brand_norm == brand_erp_norm
+        if not brand_present:
+            other_brand_in_title = any(
+                b != brand_erp_norm and re.search(rf"\b{re.escape(b)}\b", title_norm)
+                for b in _KNOWN_BRANDS
+            )
+            if other_brand_in_title:
+                continue
         if _is_likely_accessory(title_norm, cat, model_norm):
             continue
 
@@ -564,13 +769,20 @@ def _match_observation_to_sku(obs: dict[str, Any]) -> tuple[str | None, str, flo
             continue
 
         model_tokens = model_norm.split()
+        compact_model = "".join(model_tokens)
         exact_model = bool(
             model_tokens
-            and all(re.search(rf"\b{re.escape(tok)}\b", title_norm) for tok in model_tokens)
+            and (
+                all(re.search(rf"\b{re.escape(tok)}\b", title_norm) for tok in model_tokens)
+                or (
+                    len(model_tokens) >= 2
+                    and len(compact_model) >= 4
+                    and re.search(rf"\b{re.escape(compact_model)}\b", title_norm)
+                )
+            )
         )
         aliases = _MODEL_MATCH_ALIASES.get(sku, ())
         alias_hit = any(alias in title_norm for alias in aliases)
-        brand_present = brand_erp_norm in title_norm or brand_norm == brand_erp_norm
         sim = similarity(name, obs["raw_title"])
         bonus = (
             24.0
@@ -589,34 +801,84 @@ def _match_observation_to_sku(obs: dict[str, Any]) -> tuple[str | None, str, flo
     return None, "NEEDS_REVIEW", round(max(0.55, best_score / 100.0), 2), best_model
 
 
+def _load_existing_snapshot_items() -> list[dict[str, Any]]:
+    """Load existing snapshot items so extension captures and throttled MPs are preserved."""
+    if not OUT_PATH.exists():
+        return []
+    try:
+        with gzip.open(OUT_PATH, "rt", encoding="utf-8") as fh:
+            bundle = json.load(fh)
+        return list(bundle.get("items", []))
+    except Exception:
+        return []
+
+
 def crawl_all_real_market_data() -> dict[str, Any]:
     """Crawl live sources across all 65 SKUs + broad tech catalogs, dedup, and match."""
+    existing_snapshot_items = _load_existing_snapshot_items()
     raw_items: list[dict[str, Any]] = []
     raw_items.extend(_include_verified_poc_samples())
 
     with _make_client() as client:
         raw_items.extend(_crawl_lazada_live(client))
-        raw_items.extend(_crawl_memoryzone_catalog(client, max_pages=35))
 
-    # Parallel Tiki crawl across 65 SKUs + extra category searches
+    # Parallel multi-store official VN retail catalogs (MemoryZone, XGear, PlayZone, etc.)
+    def _run_store_crawl(cfg: tuple[str, str, str, str, int, str]) -> list[dict[str, Any]]:
+        domain, src_name, comp_name, prefix, max_pg, u_mode = cfg
+        with _make_client() as c:
+            return _crawl_json_store_catalog(
+                c,
+                domain,
+                src_name,
+                comp_name,
+                prefix,
+                max_pages=max_pg,
+                url_mode=u_mode,
+            )
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [pool.submit(_run_store_crawl, cfg) for cfg in _JSON_STORE_SOURCES]
+        for fut in as_completed(futs):
+            raw_items.extend(fut.result())
+
+    # Parallel Phong Vu retail search across 65 SKU keywords
+    pv_keywords = [
+        _SEARCH_KEYWORD_OVERRIDES.get(sku, f"{brand} {model}")
+        for sku, _, brand, model, _, _, _, _, _, _ in SKUS_SEED
+    ]
+
+    def _run_pv_batch(kws: list[str]) -> list[dict[str, Any]]:
+        collected: list[dict[str, Any]] = []
+        with _make_client() as c:
+            for kw in kws:
+                collected.extend(_crawl_phongvu_keyword(c, kw, page_size=20))
+                time.sleep(0.05)
+        return collected
+
+    pv_chunks = [pv_keywords[i::4] for i in range(4)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for fut in as_completed([pool.submit(_run_pv_batch, ch) for ch in pv_chunks]):
+            raw_items.extend(fut.result())
+
+    # Parallel Tiki crawl across 65 SKUs + expanded category searches
     tiki_queries: list[tuple[str, int, int]] = []
     for sku, _, brand, model, _, _, _, _, _, _ in SKUS_SEED:
         kw = _SEARCH_KEYWORD_OVERRIDES.get(sku, f"{brand} {model}")
         tiki_queries.append((kw, 15, 1))
     for q_extra, pages in _TIKI_EXTRA_QUERIES:
         for pg in range(1, pages + 1):
-            tiki_queries.append((q_extra, 30, pg))
+            tiki_queries.append((q_extra, 35, pg))
 
     def _run_tiki_batch(batch: list[tuple[str, int, int]]) -> list[dict[str, Any]]:
         collected: list[dict[str, Any]] = []
         with _make_client() as c:
             for q_str, lim, pg in batch:
                 collected.extend(_crawl_tiki_keyword(c, q_str, limit=lim, page=pg))
-                time.sleep(0.05)
+                time.sleep(0.25)
         return collected
 
-    chunks = [tiki_queries[i::6] for i in range(6)]
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    chunks = [tiki_queries[i::2] for i in range(2)]
+    with ThreadPoolExecutor(max_workers=2) as pool:
         for fut in as_completed([pool.submit(_run_tiki_batch, ch) for ch in chunks]):
             raw_items.extend(fut.result())
 
@@ -639,13 +901,56 @@ def crawl_all_real_market_data() -> dict[str, Any]:
         for fut in as_completed([pool.submit(_run_lsg_batch, ch) for ch in lsg_chunks]):
             raw_items.extend(fut.result())
 
-    # Deduplicate by (marketplace_code, external_item_id), keeping richest history
+    # Retain prior Extension items and any marketplace throttled (0 live items)
+    live_mps = {item["marketplace_code"] for item in raw_items}
+    for prev_item in existing_snapshot_items:
+        if (
+            prev_item.get("source_name") == "user_chrome_extension"
+            or prev_item.get("marketplace_code") not in live_mps
+        ):
+            raw_items.append(prev_item)
+
+    # Deduplicate by (marketplace_code, external_item_id), unioning history points
     dedup: dict[tuple[str, str], dict[str, Any]] = {}
     for item in raw_items:
         key = (item["marketplace_code"], item["external_item_id"])
         existing = dedup.get(key)
-        if existing is None or len(item.get("history", [])) > len(existing.get("history", [])):
+        if existing is None:
             dedup[key] = item
+            continue
+        hist_merged: dict[str, int] = {
+            str(pt["date"]): int(pt["price"])
+            for pt in existing.get("history", [])
+            if pt.get("date") and pt.get("price")
+        }
+        for pt in item.get("history", []):
+            if pt.get("date") and pt.get("price"):
+                hist_merged[str(pt["date"])] = int(pt["price"])
+        winner = (
+            item
+            if len(item.get("history", [])) >= len(existing.get("history", []))
+            else existing
+        )
+        winner_sold = (
+            winner.get("sold_count")
+            if winner.get("sold_count") is not None
+            else existing.get("sold_count")
+        )
+        winner_rating = (
+            winner.get("rating") if winner.get("rating") is not None else existing.get("rating")
+        )
+        winner_shop_rating = (
+            winner.get("shop_rating")
+            if winner.get("shop_rating") is not None
+            else existing.get("shop_rating")
+        )
+        dedup[key] = {
+            **winner,
+            "sold_count": winner_sold,
+            "rating": winner_rating,
+            "shop_rating": winner_shop_rating,
+            "history": [{"date": dt, "price": pr} for dt, pr in sorted(hist_merged.items())],
+        }
 
     # Resolve SKU matches & compute real outlier / fake-sale flags
     enriched: list[dict[str, Any]] = []

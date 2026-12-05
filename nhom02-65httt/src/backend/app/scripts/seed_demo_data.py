@@ -263,7 +263,13 @@ def _seed_real_market_data(
         rating_val = item.get("rating")
         rating = (
             min(Decimal("5.00"), Decimal(str(rating_val)).quantize(Decimal("0.01")))
-            if rating_val is not None
+            if rating_val is not None and float(rating_val) > 0
+            else None
+        )
+        shop_rating_val = item.get("shop_rating")
+        shop_rating = (
+            min(Decimal("5.00"), Decimal(str(shop_rating_val)).quantize(Decimal("0.01")))
+            if shop_rating_val is not None and float(shop_rating_val) > 0
             else None
         )
         conf = Decimal(str(item.get("confidence", 0.90))).quantize(Decimal("0.01"))
@@ -287,6 +293,7 @@ def _seed_real_market_data(
                 "effective_price": effective,
                 "sold_count": item.get("sold_count"),
                 "rating": rating,
+                "shop_rating": shop_rating,
                 "confidence": conf,
                 "match_status": str(item.get("match_status", "NEEDS_REVIEW")),
                 "verdict": item.get("verdict"),
