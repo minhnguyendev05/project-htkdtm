@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/primitives';
 import { ChartLegend, ChartSurface, ChartTable } from '@/components/ui/chart';
 import { DataTable, type Column } from '@/components/ui/DataTable';
+import { SupersetEmbed } from '@/components/bi/SupersetEmbed';
 import { useAsync } from '@/hooks/useAsync';
 import {
   getDashboard,
@@ -94,6 +95,7 @@ function DeltaHint({ value }: { value: number | null }) {
 
 export function DashboardPage() {
   const [windowDays, setWindowDays] = useState<'7' | '14'>('14');
+  const [activeTab, setActiveTab] = useState<'overview' | 'superset'>('overview');
 
   const { data, loading, error, reload } = useAsync(
     () =>
@@ -238,25 +240,73 @@ export function DashboardPage() {
     <>
       <PageHeader
         title="Tổng quan"
-        description="Tình hình kinh doanh và các điểm cần can thiệp về giá và tồn kho."
+        description="Tình hình kinh doanh, biểu đồ điều hành và Apache Superset BI nhúng trực tiếp."
         actions={<DemoBadge />}
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
-        <label htmlFor="dashboard-window" className="font-medium text-ink">
-          Khoảng thời gian
-        </label>
-        <Select
-          id="dashboard-window"
-          value={windowDays}
-          onChange={(e) => setWindowDays(e.target.value as '7' | '14')}
-          className="h-8 w-40"
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div
+          className="inline-flex rounded-[var(--radius-control)] border border-border bg-surface p-0.5"
+          role="tablist"
+          aria-label="Chế độ xem Tổng quan"
         >
-          <option value="7">7 ngày gần nhất</option>
-          <option value="14">14 ngày gần nhất</option>
-        </Select>
-        <span>· Nguồn: giao dịch thực UCI Online Retail &amp; PostgreSQL</span>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'overview'}
+            onClick={() => setActiveTab('overview')}
+            className={
+              activeTab === 'overview'
+                ? 'rounded-[var(--radius-control)] bg-primary px-3 py-1.5 text-xs font-medium text-white'
+                : 'rounded-[var(--radius-control)] px-3 py-1.5 text-xs font-medium text-muted hover:text-ink'
+            }
+          >
+            Tổng quan điều hành &amp; BI
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'superset'}
+            onClick={() => setActiveTab('superset')}
+            className={
+              activeTab === 'superset'
+                ? 'rounded-[var(--radius-control)] bg-primary px-3 py-1.5 text-xs font-medium text-white'
+                : 'rounded-[var(--radius-control)] px-3 py-1.5 text-xs font-medium text-muted hover:text-ink'
+            }
+          >
+            Apache Superset BI (Toàn khung)
+          </button>
+        </div>
+
+        {activeTab === 'overview' ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            <label htmlFor="dashboard-window" className="font-medium text-ink">
+              Khoảng thời gian
+            </label>
+            <Select
+              id="dashboard-window"
+              value={windowDays}
+              onChange={(e) => setWindowDays(e.target.value as '7' | '14')}
+              className="h-8 w-40"
+            >
+              <option value="7">7 ngày gần nhất</option>
+              <option value="14">14 ngày gần nhất</option>
+            </Select>
+            <span>· Nguồn: giao dịch thực UCI Online Retail &amp; PostgreSQL</span>
+          </div>
+        ) : null}
       </div>
+
+      {activeTab === 'superset' ? (
+        <SupersetEmbed
+          slug="erp-profitability"
+          title="Apache Superset · Kho dữ liệu Star Schema"
+          subtitle="Chuyển nhanh giữa 3 bộ dashboard BI tương tác ngay trong hệ thống ERP"
+          height={840}
+          allowSwitcher
+        />
+      ) : (
+        <>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <KpiCard
@@ -316,7 +366,7 @@ export function DashboardPage() {
         <Card className="xl:col-span-2">
           <CardHeader
             title="Doanh thu & lợi nhuận theo ngày"
-            subtitle={`${windowDays} ngày gần nhất · VND · dữ liệu DEMO`}
+            subtitle={`${windowDays} ngày gần nhất · VND · dữ liệu thực tế`}
           />
           <CardBody>
             <ChartLegend
@@ -529,6 +579,17 @@ export function DashboardPage() {
           </div>
         </Card>
       </div>
+
+      <SupersetEmbed
+        className="mt-6"
+        slug="erp-profitability"
+        title="Apache Superset BI (Nhúng trực tiếp)"
+        subtitle="Phân tích đa chiều trực tiếp từ PostgreSQL Star Schema · không cần mở trang riêng"
+        height={720}
+        allowSwitcher
+      />
+        </>
+      )}
     </>
   );
 }

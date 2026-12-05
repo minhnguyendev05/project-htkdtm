@@ -16,6 +16,7 @@ from app.api.v1.endpoints import (
     pricing,
     pricing_rules,
     recommendations,
+    superset,
     users,
 )
 
@@ -28,6 +29,7 @@ api_router.include_router(erp.router)
 api_router.include_router(channels.router)
 api_router.include_router(competitors.router)
 api_router.include_router(dashboard.router)
+api_router.include_router(superset.router)
 api_router.include_router(executions.router)
 api_router.include_router(pricing_rules.router)
 api_router.include_router(pricing.router)

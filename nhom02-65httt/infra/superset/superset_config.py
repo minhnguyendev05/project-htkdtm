@@ -17,3 +17,30 @@ SQLALCHEMY_DATABASE_URI = os.environ.get(
 
 WTF_CSRF_ENABLED = True
 ENABLE_PROXY_FIX = True
+
+FEATURE_FLAGS = {
+    "EMBEDDED_SUPERSET": True,
+}
+
+GUEST_ROLE_NAME = os.environ.get("SUPERSET_GUEST_ROLE_NAME", "EmbeddedBI")
+GUEST_TOKEN_JWT_SECRET = SECRET_KEY
+GUEST_TOKEN_JWT_ALGO = "HS256"
+GUEST_TOKEN_JWT_EXP_SECONDS = 3600
+
+# Allow embedding Superset dashboards natively inside the React ERP app (localhost:5173)
+TALISMAN_ENABLED = False
+HTTP_HEADERS = {}
+ENABLE_CORS = True
+CORS_OPTIONS = {
+    "supports_credentials": True,
+    "allow_headers": ["*"],
+    "resources": ["*"],
+    "origins": [
+        origin.strip()
+        for origin in os.environ.get(
+            "SUPERSET_CORS_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173",
+        ).split(",")
+        if origin.strip()
+    ],
+}

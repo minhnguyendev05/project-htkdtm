@@ -126,6 +126,36 @@ def _build_layout(charts: list) -> dict:  # type: ignore[no-untyped-def]
     return layout
 
 
+def _ensure_guest_role(db_session) -> None:  # type: ignore[no-untyped-def]
+    """Create/update read-only guest role for Embedded Superset dashboards."""
+    from superset.extensions import security_manager
+
+    role_name = os.environ.get("SUPERSET_GUEST_ROLE_NAME", "EmbeddedBI")
+    role = security_manager.find_role(role_name)
+    if role is None:
+        role = security_manager.add_role(role_name)
+
+    gamma = security_manager.find_role("Gamma")
+    merged_perms = list(gamma.permissions) if gamma else []
+    seen_ids = {p.id for p in merged_perms}
+
+    required_pvms = (
+        ("all_datasource_access", "all_datasource_access"),
+        ("all_database_access", "all_database_access"),
+        ("can_read", "Dashboard"),
+        ("can_read", "Chart"),
+        ("can_read", "Dataset"),
+    )
+    for perm_name, view_name in required_pvms:
+        pvm = security_manager.add_permission_view_menu(perm_name, view_name)
+        if pvm is not None and pvm.id not in seen_ids:
+            merged_perms.append(pvm)
+            seen_ids.add(pvm.id)
+
+    role.permissions = merged_perms
+    db_session.commit()
+
+
 def _upsert_dashboard(
     db_session,
     *,
@@ -133,6 +163,7 @@ def _upsert_dashboard(
     slug: str,
     charts: list,
 ) -> None:  # type: ignore[no-untyped-def]
+    from superset.daos.dashboard import EmbeddedDashboardDAO
     from superset.models.dashboard import Dashboard
 
     dash = db_session.query(Dashboard).filter_by(slug=slug).one_or_none()
@@ -153,12 +184,17 @@ def _upsert_dashboard(
         dash.slices = charts
     db_session.commit()
 
+    embedded = EmbeddedDashboardDAO.upsert(dash, [])
+    db_session.commit()
+    print(f"Embedded dashboard ready: slug={slug}, uuid={embedded.uuid}")
+
 
 def main() -> int:
     app = create_app()
     with app.app_context():
         from superset.extensions import db
 
+        _ensure_guest_role(db.session)
         database = _ensure_database(db.session)
         dataset_names = (
             "vw_bi_sales_profitability",

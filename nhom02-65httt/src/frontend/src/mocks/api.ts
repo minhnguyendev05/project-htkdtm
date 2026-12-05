@@ -869,3 +869,27 @@ export async function listCollectedCompetitorPrices(params: {
     meta: res.meta ?? defaultMeta(mapped.length, page, pageSize),
   };
 }
+
+export type SupersetDashboardSlug =
+  | 'erp-profitability'
+  | 'erp-competitors'
+  | 'erp-pricing-strategy';
+
+export interface SupersetGuestToken {
+  slug: SupersetDashboardSlug;
+  title: string;
+  dashboardId: number;
+  embeddedId: string;
+  supersetUrl: string;
+  token: string;
+}
+
+export async function fetchSupersetGuestToken(
+  slug: SupersetDashboardSlug,
+): Promise<SupersetGuestToken> {
+  const res = await apiRequest<SupersetGuestToken>('/bi/superset/guest-token', {
+    method: 'POST',
+    body: { slug },
+  });
+  return res.data;
+}

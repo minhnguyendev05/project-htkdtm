@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:5173"
     SEED_DEFAULT_PASSWORD: str | None = None
 
+    SUPERSET_INTERNAL_URL: str = "http://superset:8088"
+    SUPERSET_PUBLIC_URL: str = "http://localhost:8088"
+    SUPERSET_ADMIN_USERNAME: str = "admin"
+    SUPERSET_ADMIN_PASSWORD: str = "admin"
+
     model_config = SettingsConfigDict(
         env_file=(".env", "../../.env"),
         env_file_encoding="utf-8",
