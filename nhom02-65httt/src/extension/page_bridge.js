@@ -105,14 +105,16 @@
         : Array.isArray(basic.item_rating && basic.item_rating.rating_count)
           ? basic.item_rating.rating_count[0]
           : basic.cmt_count;
+    const rawRatingStar =
+      opts.ratingStar !== undefined
+        ? opts.ratingStar
+        : basic.item_rating && basic.item_rating.rating_star !== undefined
+          ? basic.item_rating.rating_star
+          : basic.rating_star;
     const ratingStar =
-      rawRatingCount === 0
+      rawRatingCount === 0 || rawRatingStar === 0 || rawRatingStar === "0"
         ? null
-        : parseStar(
-            opts.ratingStar !== undefined
-              ? opts.ratingStar
-              : (basic.item_rating && basic.item_rating.rating_star) || basic.rating_star
-          );
+        : parseStar(rawRatingStar);
 
     const shopRating = parseStar(opts.shopRating !== undefined ? opts.shopRating : basic.shop_rating);
     const shopName =
@@ -175,7 +177,11 @@
         : item.item_rating && item.item_rating.rating_star;
 
     const shopRating =
-      shopInfo.rating_star !== undefined ? shopInfo.rating_star : item.shop_rating;
+      shopInfo.rating_star !== undefined
+        ? shopInfo.rating_star
+        : shopInfo.shop_rating !== undefined
+          ? shopInfo.shop_rating
+          : item.shop_rating;
 
     const base = extractShopeeBasicItem(item, {
       shopName,
@@ -333,8 +339,14 @@
       if (orig && orig > priceVnd) row.originalPriceVnd = orig;
       const sold = parseCount(it.itemSoldCntShow);
       if (sold !== undefined) row.sold = sold;
-      const rating = parseStar(it.ratingScore);
-      if (rating !== undefined) row.ratingStar = rating;
+      if (it.review === 0 || it.review === "0" || it.ratingScore === 0 || it.ratingScore === "0") {
+        row.ratingStar = null;
+      } else {
+        const rating = parseStar(it.ratingScore);
+        if (rating !== undefined) row.ratingStar = rating;
+      }
+      const shopRating = parseStar(it.sellerRating !== undefined ? it.sellerRating : it.shopRating);
+      if (shopRating !== undefined) row.shopRating = shopRating;
       if (it.sellerName) row.shopName = String(it.sellerName).trim();
       const brand = normalizeBrand(it.brandName);
       if (brand) row.brand = brand;
@@ -387,8 +399,21 @@
           if (orig && orig > priceVnd) row.originalPriceVnd = orig;
           const sold = parseCount(cur.sold_count || cur.sales_count || cur.sold_count_str);
           if (sold !== undefined) row.sold = sold;
-          const rating = parseStar(cur.product_rating || (cur.rate_info && cur.rate_info.score));
-          if (rating !== undefined) row.ratingStar = rating;
+          const rawScore =
+            cur.product_rating !== undefined
+              ? cur.product_rating
+              : cur.rate_info && cur.rate_info.score;
+          const revCount = cur.rate_info && cur.rate_info.review_count;
+          if (revCount === 0 || rawScore === 0 || rawScore === "0") {
+            row.ratingStar = null;
+          } else {
+            const rating = parseStar(rawScore);
+            if (rating !== undefined) row.ratingStar = rating;
+          }
+          const shopRating = parseStar(
+            cur.seller && (cur.seller.rating !== undefined ? cur.seller.rating : cur.seller.score)
+          );
+          if (shopRating !== undefined) row.shopRating = shopRating;
           const seller = (cur.seller && (cur.seller.name || cur.seller.shop_name)) || cur.shop_name;
           if (seller) row.shopName = String(seller).trim();
           results.push(row);

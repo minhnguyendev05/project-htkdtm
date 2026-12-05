@@ -112,10 +112,22 @@ def _normalize_extension_entry(
     if rating_val is not None:
         try:
             val = round(float(rating_val), 2)
-            if 0.0 <= val <= 5.0:
+            if 0.0 < val <= 5.0:
                 rating_float = val
         except (TypeError, ValueError):
             rating_float = None
+
+    shop_rating_val = (
+        raw.get("shopRating") if raw.get("shopRating") is not None else raw.get("shop_rating")
+    )
+    shop_rating_float: float | None = None
+    if shop_rating_val is not None:
+        try:
+            val = round(float(shop_rating_val), 2)
+            if 0.0 < val <= 5.0:
+                shop_rating_float = val
+        except (TypeError, ValueError):
+            shop_rating_float = None
 
     shop_id = str(raw.get("shopId") or "").strip()
     source_url = raw.get("url") or raw.get("source_url")
@@ -142,6 +154,7 @@ def _normalize_extension_entry(
         "effective_price": eff_price,
         "sold_count": sold_int,
         "rating": rating_float,
+        "shop_rating": shop_rating_float,
         "observed_at": observed_at,
         "history": [{"date": obs_date, "price": eff_price}],
     }
@@ -251,6 +264,8 @@ def merge_capture_file(
                 enriched["sold_count"] = prev["sold_count"]
             if enriched.get("rating") is None and prev.get("rating") is not None:
                 enriched["rating"] = prev["rating"]
+            if enriched.get("shop_rating") is None and prev.get("shop_rating") is not None:
+                enriched["shop_rating"] = prev["shop_rating"]
             dedup[key] = enriched
             updated += 1
 
@@ -292,6 +307,7 @@ def load_normalized_into_db(normalized_rows: list[dict[str, Any]]) -> dict[str, 
                 "discount_percent": disc,
                 "sold": item.get("sold_count"),
                 "rating": item.get("rating"),
+                "shop_rating": item.get("shop_rating"),
                 "observed_at": item["observed_at"],
                 "url": item.get("source_url"),
                 "confidence": 0.85,

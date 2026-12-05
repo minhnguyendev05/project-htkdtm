@@ -23,9 +23,14 @@
     "mieng dan",
     "day deo",
     "dem tai",
-    "keycap",
-    "switch",
+    "case ban phim",
+    "kit ban phim",
+    "bo keycap",
   ];
+
+  // Tokens that describe keyboard specs inside full keyboard listings,
+  // but indicate standalone accessories when the title doesn't start with a keyboard name.
+  const SPEC_OR_ACCESSORY_TOKENS = ["keycap", "switch"];
 
   const SEARCH_KEYWORD_OVERRIDES = {
     "LOGI-MXA3S": "Logitech MX Anywhere 3S",
@@ -212,10 +217,17 @@
       if (!nameNorm) continue;
 
       // Reject pure accessories unless the ERP SKU itself is that accessory
-      const isAccessoryListing = ACCESSORY_REJECT_TOKENS.some(
+      const isKeyboardHeadline =
+        titleNorm.startsWith("ban phim") || titleNorm.startsWith("bo ban phim");
+      const isStrictAccessory = ACCESSORY_REJECT_TOKENS.some(
         (tok) => titleNorm.includes(tok) && !nameNorm.includes(tok) && !modelNorm.includes(tok)
       );
-      if (isAccessoryListing) continue;
+      const isSpecAccessory =
+        !isKeyboardHeadline &&
+        SPEC_OR_ACCESSORY_TOKENS.some(
+          (tok) => titleNorm.includes(tok) && !nameNorm.includes(tok) && !modelNorm.includes(tok)
+        );
+      if (isStrictAccessory || isSpecAccessory) continue;
 
       // Guard by realistic price ratio (0.35x .. 2.35x) if prices known
       const obsPrice = Number(priceVnd);
@@ -227,9 +239,12 @@
 
       const brandHit = brandNorm ? hasWord(titleNorm, brandNorm) : false;
       const modelTokens = modelNorm.split(" ").filter(Boolean);
-      // Require BOTH word-boundary hit on every model token AND brand match for model match
+      const compactModel = modelTokens.join("");
+      // Require BOTH word-boundary hit on every model token (or compact concatenation) AND brand match
       const exactModelHit =
-        modelTokens.length > 0 && modelTokens.every((t) => hasWord(titleNorm, t));
+        modelTokens.length > 0 &&
+        (modelTokens.every((t) => hasWord(titleNorm, t)) ||
+          (modelTokens.length >= 2 && compactModel.length >= 4 && hasWord(titleNorm, compactModel)));
 
       let score = 0;
       if (exactModelHit && brandHit) {

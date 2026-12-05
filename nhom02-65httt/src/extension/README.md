@@ -1,8 +1,8 @@
-# ERP Smart Pricing — Chrome Extension (Price Clipper v1.1)
+# ERP Smart Pricing — Chrome Extension (Price Clipper v1.2)
 
 Extension Chrome (Manifest V3) giúp người dùng **duyệt sản phẩm đúng danh mục trên Shopee, TikTok Shop và Lazada bằng chính trình duyệt & tài khoản thật của mình**, tự động đọc dữ liệu hiển thị/JSON tải sẵn trên trang và đồng bộ thẳng về FastAPI ERP (`/api/v1/crawler/ingest-cdp`).
 
-- **Thu thập thụ động 60/60 + đa phân loại (v1.1):** Đọc đồng thời JSON tìm kiếm/chi tiết trang vừa tải (`page_bridge.js`) và fallback DOM/JSON-LD để lấy đủ **60/60 sản phẩm trên trang tìm kiếm** kèm `sold`, `rating`, `shopName`, `brand`, khoảng giá và tự động tách **từng phân loại khác giá** khi bạn mở trang chi tiết sản phẩm (PDP).
+- **Thu thập thụ động 60/60 + đa phân loại + shopRating (v1.2):** Đọc đồng thời JSON tìm kiếm/chi tiết trang vừa tải (`page_bridge.js`) và fallback DOM/JSON-LD giới hạn đúng vùng PDP để lấy đủ **60/60 sản phẩm trên trang tìm kiếm** kèm `sold`, `rating`, `shopRating`, `shopName`, `brand`, khoảng giá và tự động tách **từng phân loại khác giá** khi bạn mở trang chi tiết sản phẩm (PDP), đồng bộ an toàn không xung đột Auto-Sync.
 - **An toàn cho tài khoản thật:** Không gửi request ngầm ngoài thao tác của bạn, không tự động click chuyển trang liên tục, không can thiệp chống bot hoặc CAPTCHA.
 
 ## Cài đặt / Cập nhật nhanh

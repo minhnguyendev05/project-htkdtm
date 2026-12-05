@@ -11,6 +11,8 @@
   const sentFingerprints = new Map();
   let scanTimer = null;
   let scrollTimer = null;
+  let domObserver = null;
+  let extensionInvalidated = false;
   let lastScannedHref = window.location.href;
 
   function showToast(addedCount, upgradedCount) {
@@ -65,6 +67,7 @@
   }
 
   function forwardItems(rawCandidates, forceResend = false) {
+    if (extensionInvalidated) return 0;
     const dedupPage = new Map();
     for (const raw of rawCandidates || []) {
       const clean = H.sanitizeCapturedItem(raw);
@@ -104,12 +107,20 @@
     }
 
     if (toSend.length > 0) {
-      chrome.runtime.sendMessage({ type: "ITEMS_CAPTURED", items: toSend }, (resp) => {
-        if (chrome.runtime.lastError) return;
-        const added = resp && typeof resp.addedCount === "number" ? resp.addedCount : 0;
-        const upgraded = resp && typeof resp.updatedCount === "number" ? resp.updatedCount : 0;
-        if (added > 0 || upgraded > 0) showToast(added, upgraded);
-      });
+      try {
+        chrome.runtime.sendMessage({ type: "ITEMS_CAPTURED", items: toSend }, (resp) => {
+          if (chrome.runtime.lastError) return;
+          const added = resp && typeof resp.addedCount === "number" ? resp.addedCount : 0;
+          const upgraded = resp && typeof resp.updatedCount === "number" ? resp.updatedCount : 0;
+          if (added > 0 || upgraded > 0) showToast(added, upgraded);
+        });
+      } catch (_) {
+        extensionInvalidated = true;
+        if (domObserver) {
+          domObserver.disconnect();
+          domObserver = null;
+        }
+      }
     }
     return toSend.length;
   }
@@ -162,10 +173,18 @@
             (node.sku && String(node.sku)) ||
             ids.itemId;
           if (node.name && price && itemId) {
-            const ratingVal =
-              node.aggregateRating && node.aggregateRating.ratingValue
-                ? H.parseRating(node.aggregateRating.ratingValue)
-                : undefined;
+            const agg = node.aggregateRating;
+            let ratingVal;
+            if (
+              agg &&
+              (Number(agg.ratingCount) === 0 ||
+                Number(agg.reviewCount) === 0 ||
+                Number(agg.ratingValue) === 0)
+            ) {
+              ratingVal = null;
+            } else if (agg && agg.ratingValue) {
+              ratingVal = H.parseRating(agg.ratingValue);
+            }
             const brandName =
               typeof node.brand === "string"
                 ? node.brand
@@ -314,6 +333,23 @@
     return undefined;
   }
 
+  function findPdpHeaderContainer(h1) {
+    if (!h1) return null;
+    let cur = h1.parentElement;
+    for (let depth = 0; depth < 6 && cur; depth++) {
+      if (cur === document.body || cur === document.documentElement) break;
+      const linkCount = cur.querySelectorAll(
+        'a[href*="-i."], a[href*="/product/"], a[href*="/view/product/"]'
+      ).length;
+      if (linkCount > 4) break;
+      if (extractNumberTokens(cur.innerText || cur.textContent || "").length > 0) {
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
   function extractShopeeCards() {
     const items = [];
     const anchors = document.querySelectorAll('a[href*="-i."], a[href*="/product/"]');
@@ -366,20 +402,23 @@
         (h1 && h1.innerText.trim()) ||
         (metaTitle && metaTitle.getAttribute("content")) ||
         "";
-      const mainBox = document.querySelector("main") || document.body;
-      const priceInfo = findPricesInElement(mainBox);
-      if (title && priceInfo.priceVnd) {
-        items.push({
-          platform: "shopee",
-          itemId: pageIds.itemId,
-          shopId: pageIds.shopId,
-          name: title.replace(/\s*\|\s*Shopee Việt Nam$/i, "").trim(),
-          ...priceInfo,
-          sold: extractSoldFromText((mainBox && mainBox.innerText) || ""),
-          ratingStar: extractRatingFromElement(mainBox),
-          url: window.location.href,
-          captureSource: "dom",
-        });
+      const pdpBox = findPdpHeaderContainer(h1);
+      if (pdpBox && title) {
+        const priceInfo = findPricesInElement(pdpBox);
+        if (priceInfo.priceVnd) {
+          items.push({
+            platform: "shopee",
+            itemId: pageIds.itemId,
+            shopId: pageIds.shopId,
+            name: title.replace(/\s*\|\s*Shopee Việt Nam$/i, "").trim(),
+            ...priceInfo,
+            sold: extractSoldFromText((pdpBox && pdpBox.innerText) || ""),
+            ratingStar: extractRatingFromElement(pdpBox),
+            shopRating: extractShopRatingFromElement(pdpBox),
+            url: window.location.href,
+            captureSource: "dom",
+          });
+        }
       }
     }
     return items;
@@ -530,24 +569,29 @@
     const pageIds = extractIdsFromUrl(window.location.href);
     if (pageIds.itemId) {
       const h1 = document.querySelector("h1");
-      const priceInfo = findPricesInElement(document.body);
-      if (h1 && priceInfo.priceVnd) {
-        items.push({
-          platform: "tiktok_shop",
-          itemId: pageIds.itemId,
-          name: h1.innerText.trim(),
-          ...priceInfo,
-          sold: extractSoldFromText(document.body.innerText || ""),
-          url: window.location.href,
-          captureSource: "dom",
-        });
+      const pdpBox = findPdpHeaderContainer(h1);
+      if (pdpBox && h1) {
+        const priceInfo = findPricesInElement(pdpBox);
+        if (priceInfo.priceVnd) {
+          items.push({
+            platform: "tiktok_shop",
+            itemId: pageIds.itemId,
+            name: h1.innerText.trim(),
+            ...priceInfo,
+            sold: extractSoldFromText(pdpBox.innerText || ""),
+            ratingStar: extractRatingFromElement(pdpBox),
+            shopRating: extractShopRatingFromElement(pdpBox),
+            url: window.location.href,
+            captureSource: "dom",
+          });
+        }
       }
     }
     return items;
   }
 
   function runDomScan(forceResend = false) {
-    if (!document.body) return 0;
+    if (extensionInvalidated || !document.body) return 0;
     const rawCandidates = [...extractJsonLdProducts()];
     if (platform === "shopee") rawCandidates.push(...extractShopeeCards());
     else if (platform === "lazada") rawCandidates.push(...extractLazadaCards());
@@ -556,6 +600,7 @@
   }
 
   function scheduleDomScan() {
+    if (extensionInvalidated) return;
     if (window.location.href !== lastScannedHref) {
       lastScannedHref = window.location.href;
     }
@@ -564,16 +609,17 @@
   }
 
   function initDomObservers() {
+    if (extensionInvalidated) return;
     window.postMessage({ source: "ERP_CLIPPER_READY" }, window.location.origin);
     window.setTimeout(() => runDomScan(false), 900);
     if (document.body) {
-      const observer = new MutationObserver(() => scheduleDomScan());
-      observer.observe(document.body, { childList: true, subtree: true });
+      domObserver = new MutationObserver(() => scheduleDomScan());
+      domObserver.observe(document.body, { childList: true, subtree: true });
     }
     window.addEventListener(
       "scroll",
       () => {
-        if (scrollTimer) return;
+        if (extensionInvalidated || scrollTimer) return;
         scrollTimer = window.setTimeout(() => {
           scrollTimer = null;
           runDomScan(false);

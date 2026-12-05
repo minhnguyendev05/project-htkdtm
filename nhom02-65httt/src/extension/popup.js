@@ -1,4 +1,4 @@
-/* Popup UI controller for ERP Smart Pricing Price Clipper v1.1. */
+/* Popup UI controller for ERP Smart Pricing Price Clipper v1.2. */
 (function () {
   "use strict";
 
@@ -6,6 +6,8 @@
   let currentState = null;
   let platformFilter = "";
   let matchedOnly = false;
+  let liveRefreshTimer = null;
+  let clearConfirmTimer = null;
 
   const els = {
     authStatusText: document.getElementById("authStatusText"),
@@ -104,7 +106,10 @@
     els.countTiktok.textContent = String(values.filter((v) => v.platform === "tiktok_shop").length);
     els.countLazada.textContent = String(values.filter((v) => v.platform === "lazada").length);
     els.syncNowBtn.disabled = !state.token || keys.length === 0;
-    els.syncNowBtn.textContent = pending > 0 ? "Đẩy vào ERP" : "Đồng bộ lại";
+    els.syncNowBtn.textContent = pending > 0 ? `Đẩy ERP (${pending})` : "Đồng bộ lại";
+    els.exportJsonBtn.disabled = keys.length === 0;
+    els.clearBtn.disabled = keys.length === 0;
+    els.reloadSkusBtn.disabled = !state.token;
 
     const sum = state.lastSyncSummary;
     if (sum && (sum.error || sum.syncedCount > 0)) {
@@ -332,6 +337,25 @@
     renderAll(res.state);
   }
 
+  function scheduleLiveRefresh() {
+    window.clearTimeout(liveRefreshTimer);
+    liveRefreshTimer = window.setTimeout(() => {
+      refresh().catch(() => {});
+    }, 150);
+  }
+
+  function showBannerMessage(text, isError = false) {
+    els.syncBanner.classList.remove("hidden");
+    els.syncBanner.classList.toggle("error", Boolean(isError));
+    els.syncBanner.textContent = text;
+  }
+
+  chrome.storage.onChanged.addListener((_changes, area) => {
+    if (area === "local") {
+      scheduleLiveRefresh();
+    }
+  });
+
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
@@ -420,9 +444,25 @@
   els.scanNowBtn.addEventListener("click", () => {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       const tab = tabs && tabs[0];
-      if (!tab || !tab.id) return;
-      chrome.tabs.sendMessage(tab.id, { type: "SCAN_NOW" }, () => {
-        if (chrome.runtime.lastError) return;
+      if (!tab || !tab.id) {
+        showBannerMessage("Không tìm thấy tab đang mở.", true);
+        return;
+      }
+      chrome.tabs.sendMessage(tab.id, { type: "SCAN_NOW" }, (resp) => {
+        if (chrome.runtime.lastError) {
+          showBannerMessage(
+            "Tab hiện tại chưa sẵn sàng quét — mở Shopee/Lazada/TikTok Shop hoặc bấm F5 tải lại tab.",
+            true
+          );
+          return;
+        }
+        const cnt = resp && typeof resp.count === "number" ? resp.count : 0;
+        showBannerMessage(
+          cnt > 0
+            ? `Đã quét tab hiện tại (+${cnt} mục).`
+            : "Đã quét tab hiện tại (không có dữ liệu mới).",
+          false
+        );
         window.setTimeout(() => refresh().catch(() => {}), 350);
       });
     });
@@ -459,7 +499,24 @@
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
+  function resetClearConfirm() {
+    window.clearTimeout(clearConfirmTimer);
+    clearConfirmTimer = null;
+    delete els.clearBtn.dataset.confirming;
+    els.clearBtn.classList.remove("confirming");
+    els.clearBtn.textContent = "Xóa";
+  }
+
   els.clearBtn.addEventListener("click", async () => {
+    if (els.clearBtn.dataset.confirming !== "1") {
+      els.clearBtn.dataset.confirming = "1";
+      els.clearBtn.classList.add("confirming");
+      els.clearBtn.textContent = "Xác nhận?";
+      window.clearTimeout(clearConfirmTimer);
+      clearConfirmTimer = window.setTimeout(resetClearConfirm, 3000);
+      return;
+    }
+    resetClearConfirm();
     const res = await sendBg({ type: "CLEAR_CAPTURED" });
     renderAll(res.state);
   });

@@ -167,6 +167,11 @@ select {
   color: var(--red);
 }
 
+.btn-danger.confirming {
+  background: var(--red);
+  color: #ffffff;
+}
+
 .full-width {
   width: 100%;
 }

@@ -17,6 +17,15 @@ const DEFAULT_STATE = {
 };
 
 let autoSyncTimer = null;
+let storageQueue = Promise.resolve();
+let activeSyncPromise = null;
+let resyncRequested = false;
+
+function enqueueMutation(fn) {
+  const next = storageQueue.then(fn, fn);
+  storageQueue = next.catch(() => {});
+  return next;
+}
 
 async function getState() {
   const stored = await chrome.storage.local.get(Object.keys(DEFAULT_STATE));
@@ -81,13 +90,15 @@ async function loginToErp({ apiBaseUrl, email, password }) {
   if (!loginData.token) {
     throw new Error("Không nhận được token đăng nhập từ ERP.");
   }
-  await saveState({
-    apiBaseUrl: String(apiBaseUrl || DEFAULT_STATE.apiBaseUrl).replace(/\/+$/, ""),
-    token: loginData.token,
-    user: loginData.user || { email },
-    sessionExpired: false,
-    lastSyncSummary: null,
-  });
+  await enqueueMutation(() =>
+    saveState({
+      apiBaseUrl: String(apiBaseUrl || DEFAULT_STATE.apiBaseUrl).replace(/\/+$/, ""),
+      token: loginData.token,
+      user: loginData.user || { email },
+      sessionExpired: false,
+      lastSyncSummary: null,
+    })
+  );
   const skus = await loadErpSkus();
   const afterLogin = await getState();
   const hasPending = Object.keys(afterLogin.capturedMap || {}).some(
@@ -101,11 +112,13 @@ async function loginToErp({ apiBaseUrl, email, password }) {
 
 async function handleAuthError(err) {
   if (err && err.status === 401) {
-    await saveState({
-      token: null,
-      user: null,
-      sessionExpired: true,
-    });
+    await enqueueMutation(() =>
+      saveState({
+        token: null,
+        user: null,
+        sessionExpired: true,
+      })
+    );
   }
 }
 
@@ -124,8 +137,11 @@ async function loadErpSkus() {
     throw err;
   }
   const skus = Array.isArray(res && res.data) ? res.data : [];
-  const capturedMap = recomputeMatchesOnMap(state.capturedMap || {}, skus);
-  await saveState({ erpSkus: skus, capturedMap });
+  await enqueueMutation(async () => {
+    const fresh = await getState();
+    const capturedMap = recomputeMatchesOnMap(fresh.capturedMap || {}, skus);
+    await saveState({ erpSkus: skus, capturedMap });
+  });
   return skus;
 }
 
@@ -147,7 +163,7 @@ function isBetterShopName(incoming, existing) {
   return incoming.length > existing.length && existing.toUpperCase() === existing;
 }
 
-function mergeCapturedRecord(existing, clean, matched) {
+function mergeCapturedRecord(existing, clean, matched, hasSkus = false) {
   const preferIncomingApi = clean.captureSource === "api" && existing.captureSource !== "api";
   const ratingZero = Boolean(
     clean.ratingZeroConfirmed ||
@@ -175,7 +191,7 @@ function mergeCapturedRecord(existing, clean, matched) {
     brand: clean.brand || existing.brand,
     url: clean.url || existing.url,
     captureSource: preferIncomingApi ? clean.captureSource : existing.captureSource,
-    matchedSku: matched || existing.matchedSku,
+    matchedSku: hasSkus ? matched : existing.matchedSku,
   };
 
   const changed =
@@ -183,6 +199,7 @@ function mergeCapturedRecord(existing, clean, matched) {
     merged.originalPriceVnd !== existing.originalPriceVnd ||
     merged.sold !== existing.sold ||
     merged.ratingStar !== existing.ratingStar ||
+    Boolean(merged.ratingZeroConfirmed) !== Boolean(existing.ratingZeroConfirmed) ||
     merged.shopRating !== existing.shopRating ||
     merged.shopName !== existing.shopName ||
     merged.brand !== existing.brand;
@@ -196,93 +213,147 @@ function mergeCapturedRecord(existing, clean, matched) {
 }
 
 async function ingestCapturedItems(incomingItems) {
-  const state = await getState();
-  const capturedMap = { ...(state.capturedMap || {}) };
-  const syncedKeys = { ...(state.syncedKeys || {}) };
-  const erpSkus = state.erpSkus || [];
+  const outcome = await enqueueMutation(async () => {
+    const state = await getState();
+    const capturedMap = { ...(state.capturedMap || {}) };
+    const syncedKeys = { ...(state.syncedKeys || {}) };
+    const erpSkus = state.erpSkus || [];
+    const hasSkus = erpSkus.length > 0;
 
-  let addedCount = 0;
-  let updatedCount = 0;
+    let addedCount = 0;
+    let updatedCount = 0;
 
-  for (const raw of incomingItems || []) {
-    const clean = H.sanitizeCapturedItem(raw);
-    if (!clean) continue;
+    for (const raw of incomingItems || []) {
+      const clean = H.sanitizeCapturedItem(raw);
+      if (!clean) continue;
 
-    // Inherit parent listing sold/rating into variant entries when missing
-    const baseItemId = String(clean.itemId).split("_v")[0];
-    if (clean.itemId !== baseItemId) {
-      const parent = capturedMap[`${clean.platform}:${baseItemId}`];
-      if (parent) {
-        if (clean.sold === undefined && parent.sold !== undefined) clean.sold = parent.sold;
-        if (clean.shopRating === undefined && parent.shopRating !== undefined) {
-          clean.shopRating = parent.shopRating;
-        }
-        if (clean.ratingZeroConfirmed === undefined && parent.ratingZeroConfirmed) {
-          clean.ratingZeroConfirmed = true;
-          clean.ratingStar = undefined;
-        } else if (
-          !clean.ratingZeroConfirmed &&
-          clean.ratingStar === undefined &&
-          parent.ratingStar !== undefined
-        ) {
-          clean.ratingStar = parent.ratingStar;
+      // Inherit parent listing metadata into variant entries when missing
+      const baseItemId = String(clean.itemId).split("_v")[0];
+      if (clean.itemId !== baseItemId) {
+        const parent = capturedMap[`${clean.platform}:${baseItemId}`];
+        if (parent) {
+          if (clean.sold === undefined && parent.sold !== undefined) clean.sold = parent.sold;
+          if (clean.shopRating === undefined && parent.shopRating !== undefined) {
+            clean.shopRating = parent.shopRating;
+          }
+          if (isBetterShopName(parent.shopName, clean.shopName)) {
+            clean.shopName = parent.shopName;
+          }
+          if (!clean.brand && parent.brand) clean.brand = parent.brand;
+          if (clean.ratingZeroConfirmed === undefined && parent.ratingZeroConfirmed) {
+            clean.ratingZeroConfirmed = true;
+            clean.ratingStar = undefined;
+          } else if (
+            !clean.ratingZeroConfirmed &&
+            clean.ratingStar === undefined &&
+            parent.ratingStar !== undefined
+          ) {
+            clean.ratingStar = parent.ratingStar;
+          }
         }
       }
-    }
 
-    const key = `${clean.platform}:${clean.itemId}`;
-    const existing = capturedMap[key];
-    const matched = H.guessMatchedSku(clean.name, erpSkus, clean.priceVnd);
+      const key = `${clean.platform}:${clean.itemId}`;
+      const existing = capturedMap[key];
+      const matched = H.guessMatchedSku(clean.name, erpSkus, clean.priceVnd);
 
-    if (!existing) {
-      addedCount += 1;
-      capturedMap[key] = { ...clean, matchedSku: matched };
-    } else {
-      const { merged, changed } = mergeCapturedRecord(existing, clean, matched);
-      capturedMap[key] = merged;
-      if (changed) {
-        updatedCount += 1;
-        delete syncedKeys[key];
-      }
-    }
-
-    // Propagate parent sold count to existing variant rows missing sold
-    if (clean.itemId === baseItemId && clean.sold !== undefined) {
-      const variantPrefix = `${clean.platform}:${baseItemId}_v`;
-      for (const [vKey, vItem] of Object.entries(capturedMap)) {
-        if (vKey.startsWith(variantPrefix) && vItem.sold === undefined) {
-          capturedMap[vKey] = { ...vItem, sold: clean.sold };
+      if (!existing) {
+        addedCount += 1;
+        capturedMap[key] = { ...clean, matchedSku: hasSkus ? matched : undefined };
+      } else {
+        const { merged, changed } = mergeCapturedRecord(existing, clean, matched, hasSkus);
+        capturedMap[key] = merged;
+        if (changed) {
           updatedCount += 1;
-          delete syncedKeys[vKey];
+          delete syncedKeys[key];
+        }
+      }
+
+      // Propagate parent listing metadata to existing variant rows when missing/better
+      if (clean.itemId === baseItemId) {
+        const parentRec = capturedMap[key];
+        const variantPrefix = `${clean.platform}:${baseItemId}_v`;
+        for (const [vKey, vItem] of Object.entries(capturedMap)) {
+          if (!vKey.startsWith(variantPrefix)) continue;
+          const vNext = { ...vItem };
+          let vChanged = false;
+          if (vNext.sold === undefined && parentRec.sold !== undefined) {
+            vNext.sold = parentRec.sold;
+            vChanged = true;
+          }
+          if (vNext.shopRating === undefined && parentRec.shopRating !== undefined) {
+            vNext.shopRating = parentRec.shopRating;
+            vChanged = true;
+          }
+          if (isBetterShopName(parentRec.shopName, vNext.shopName)) {
+            vNext.shopName = parentRec.shopName;
+            vChanged = true;
+          }
+          if (!vNext.brand && parentRec.brand) {
+            vNext.brand = parentRec.brand;
+            vChanged = true;
+          }
+          if (parentRec.ratingZeroConfirmed && (!vNext.ratingZeroConfirmed || vNext.ratingStar !== undefined)) {
+            vNext.ratingZeroConfirmed = true;
+            delete vNext.ratingStar;
+            vChanged = true;
+          } else if (
+            !parentRec.ratingZeroConfirmed &&
+            !vNext.ratingZeroConfirmed &&
+            vNext.ratingStar === undefined &&
+            parentRec.ratingStar !== undefined
+          ) {
+            vNext.ratingStar = parentRec.ratingStar;
+            vChanged = true;
+          }
+          if (vChanged) {
+            vNext.capturedAtUtc = new Date().toISOString();
+            capturedMap[vKey] = vNext;
+            updatedCount += 1;
+            delete syncedKeys[vKey];
+          }
         }
       }
     }
-  }
 
-  await saveState({ capturedMap, syncedKeys });
+    await saveState({ capturedMap, syncedKeys });
 
-  if (state.autoSync && state.token && (addedCount > 0 || updatedCount > 0)) {
     const unsyncedTotal = Object.keys(capturedMap).filter((k) => !syncedKeys[k]).length;
-    if (unsyncedTotal >= 15) {
-      syncUnsyncedItems().catch(() => {});
+    return {
+      addedCount,
+      updatedCount,
+      totalCaptured: Object.keys(capturedMap).length,
+      autoSync: Boolean(state.autoSync),
+      hasToken: Boolean(state.token),
+      unsyncedTotal,
+    };
+  });
+
+  if (outcome.autoSync && outcome.hasToken && (outcome.addedCount > 0 || outcome.updatedCount > 0)) {
+    if (outcome.unsyncedTotal >= 15) {
+      syncUnsyncedItems(false).catch(() => {});
     } else {
       clearTimeout(autoSyncTimer);
       autoSyncTimer = setTimeout(() => {
-        syncUnsyncedItems().catch(() => {});
+        syncUnsyncedItems(false).catch(() => {});
       }, 2500);
     }
   }
 
-  return { addedCount, updatedCount, totalCaptured: Object.keys(capturedMap).length };
+  return {
+    addedCount: outcome.addedCount,
+    updatedCount: outcome.updatedCount,
+    totalCaptured: outcome.totalCaptured,
+  };
 }
 
-async function syncUnsyncedItems(forceAll = false) {
+async function runSyncBatch(forceAll = false) {
   const state = await getState();
   if (!state.token) {
     throw new Error("Chưa đăng nhập ERP. Vui lòng đăng nhập trong popup Extension.");
   }
   const capturedMap = state.capturedMap || {};
-  const syncedKeys = { ...(state.syncedKeys || {}) };
+  const syncedKeys = state.syncedKeys || {};
   const targetEntries = forceAll
     ? Object.entries(capturedMap)
     : Object.entries(capturedMap).filter(([k]) => !syncedKeys[k]);
@@ -291,7 +362,13 @@ async function syncUnsyncedItems(forceAll = false) {
     return { syncedCount: 0, rowsCreated: 0, rowsUpdated: 0, historyRowsCreated: 0 };
   }
 
-  const items = targetEntries.map(([, v]) => v);
+  const forceStamp = forceAll ? new Date().toISOString() : null;
+  const sentTimestamps = new Map();
+  const items = targetEntries.map(([k, v]) => {
+    const stamped = forceStamp ? { ...v, capturedAtUtc: forceStamp } : v;
+    sentTimestamps.set(k, stamped.capturedAtUtc);
+    return stamped;
+  });
   const batches = H.buildCdpIngestBatches(items, 50);
 
   let rowsCreated = 0;
@@ -312,9 +389,6 @@ async function syncUnsyncedItems(forceAll = false) {
     }
 
     const nowIso = new Date().toISOString();
-    for (const [k] of targetEntries) {
-      syncedKeys[k] = nowIso;
-    }
     const summary = {
       syncedAt: nowIso,
       syncedCount: targetEntries.length,
@@ -323,7 +397,28 @@ async function syncUnsyncedItems(forceAll = false) {
       historyRowsCreated,
       error: null,
     };
-    await saveState({ syncedKeys, lastSyncSummary: summary });
+
+    await enqueueMutation(async () => {
+      const fresh = await getState();
+      const freshCaptured = { ...(fresh.capturedMap || {}) };
+      const freshSynced = { ...(fresh.syncedKeys || {}) };
+      for (const [k, origVal] of targetEntries) {
+        const cur = freshCaptured[k];
+        if (!cur) continue;
+        if (forceStamp && cur.capturedAtUtc === origVal.capturedAtUtc) {
+          freshCaptured[k] = { ...cur, capturedAtUtc: forceStamp };
+          freshSynced[k] = nowIso;
+        } else if (cur.capturedAtUtc === sentTimestamps.get(k)) {
+          freshSynced[k] = nowIso;
+        }
+      }
+      await saveState({
+        capturedMap: freshCaptured,
+        syncedKeys: freshSynced,
+        lastSyncSummary: summary,
+      });
+    });
+
     return summary;
   } catch (err) {
     await handleAuthError(err);
@@ -338,13 +433,35 @@ async function syncUnsyncedItems(forceAll = false) {
           ? "Phiên đăng nhập đã hết hạn (401). Bấm 'Đăng nhập lại' để tiếp tục đẩy dữ liệu."
           : err.message || "Lỗi đồng bộ về ERP",
     };
-    await saveState({ lastSyncSummary: summary });
+    await enqueueMutation(() => saveState({ lastSyncSummary: summary }));
     throw err;
   }
 }
 
+async function syncUnsyncedItems(forceAll = false) {
+  if (activeSyncPromise) {
+    if (forceAll) {
+      await activeSyncPromise.catch(() => {});
+      return syncUnsyncedItems(true);
+    }
+    resyncRequested = true;
+    return activeSyncPromise;
+  }
+
+  activeSyncPromise = runSyncBatch(forceAll);
+  try {
+    return await activeSyncPromise;
+  } finally {
+    activeSyncPromise = null;
+    if (resyncRequested) {
+      resyncRequested = false;
+      syncUnsyncedItems(false).catch(() => {});
+    }
+  }
+}
+
 chrome.runtime.onInstalled.addListener(() => {
-  (async () => {
+  enqueueMutation(async () => {
     const state = await getState();
     if ((state.erpSkus || []).length > 0 && Object.keys(state.capturedMap || {}).length > 0) {
       await saveState({
@@ -353,7 +470,7 @@ chrome.runtime.onInstalled.addListener(() => {
     } else {
       await updateBadge();
     }
-  })().catch(() => {});
+  }).catch(() => {});
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -380,7 +497,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           if (typeof msg.autoSync === "boolean") {
             patch.autoSync = msg.autoSync;
           }
-          await saveState(patch);
+          await enqueueMutation(() => saveState(patch));
           sendResponse({ ok: true, state: await getState() });
           return;
         }
@@ -390,7 +507,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
         case "LOGOUT": {
-          await saveState({ token: null, user: null, sessionExpired: false });
+          clearTimeout(autoSyncTimer);
+          await enqueueMutation(() =>
+            saveState({ token: null, user: null, sessionExpired: false })
+          );
           sendResponse({ ok: true, state: await getState() });
           return;
         }
@@ -415,17 +535,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
         case "MARK_VISITED": {
-          const state = await getState();
-          const visitedSkus = { ...(state.visitedSkus || {}) };
-          const cur = new Set(visitedSkus[msg.skuCode] || []);
-          if (msg.platform) cur.add(msg.platform);
-          visitedSkus[msg.skuCode] = Array.from(cur);
-          await saveState({ visitedSkus });
+          await enqueueMutation(async () => {
+            const state = await getState();
+            const visitedSkus = { ...(state.visitedSkus || {}) };
+            const cur = new Set(visitedSkus[msg.skuCode] || []);
+            if (msg.platform) cur.add(msg.platform);
+            visitedSkus[msg.skuCode] = Array.from(cur);
+            await saveState({ visitedSkus });
+          });
           sendResponse({ ok: true, state: await getState() });
           return;
         }
         case "CLEAR_CAPTURED": {
-          await saveState({ capturedMap: {}, syncedKeys: {}, lastSyncSummary: null });
+          clearTimeout(autoSyncTimer);
+          await enqueueMutation(() =>
+            saveState({ capturedMap: {}, syncedKeys: {}, lastSyncSummary: null })
+          );
           sendResponse({ ok: true, state: await getState() });
           return;
         }

@@ -36,6 +36,7 @@ def test_merge_extension_capture_deduplicates_and_unions_history(tmp_path: Path)
                 "effective_price": 349000,
                 "sold_count": 1200,
                 "rating": 4.9,
+                "shop_rating": 4.9,
                 "observed_at": "2026-11-28T10:00:00+00:00",
                 "sku_code": "LOGI-M331",
                 "match_status": "AUTO_MATCHED",
@@ -73,6 +74,7 @@ def test_merge_extension_capture_deduplicates_and_unions_history(tmp_path: Path)
                         "priceVnd": 339000,
                         "sold": 1200,
                         "ratingStar": 4.9,
+                        "shopRating": 4.95,
                         "shopName": "Logitech Flagship",
                         "url": "https://shopee.vn/product/111222/22999111",
                         "capturedAtUtc": "2026-11-29T11:32:00+00:00",
@@ -84,6 +86,7 @@ def test_merge_extension_capture_deduplicates_and_unions_history(tmp_path: Path)
                         "priceVnd": 225000,
                         "originalPriceVnd": 299000,
                         "sold": 840,
+                        "ratingStar": 0,
                         "shopName": "Anker Official TikTok",
                         "url": "https://shop.tiktok.com/view/product/17309988776655",
                         "capturedAtUtc": "2026-11-29T11:35:00+00:00",
@@ -115,9 +118,12 @@ def test_merge_extension_capture_deduplicates_and_unions_history(tmp_path: Path)
     # Shopee item preserved old history point + added new date + preserved sold_count
     assert len(by_id["22999111"]["history"]) == 2
     assert by_id["22999111"]["sold_count"] == 1200
+    assert by_id["22999111"]["shop_rating"] == 4.9
+    assert by_id["22999111_v901"]["shop_rating"] == 4.95
     assert by_id["22999111"]["sku_code"] == "LOGI-M331"
     assert by_id["22999111"]["source_type"] == "PUBLIC_PAGE"
     assert by_id["17309988776655"]["sku_code"] == "ANKER-312-20W"
+    assert by_id["17309988776655"]["rating"] is None
 
 
 def test_crawler_ingest_cdp_accepts_extension_batch_payload(
