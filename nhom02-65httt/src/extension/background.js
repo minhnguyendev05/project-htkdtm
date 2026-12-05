@@ -51,12 +51,12 @@ function normalizeAutoConfig(raw) {
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
   };
   return {
-    maxPages: Math.round(clamp(src.maxPages, 1, 5, base.maxPages)),
+    maxPages: Math.round(clamp(src.maxPages, 1, 30, base.maxPages)),
     openPdp: src.openPdp === undefined ? base.openPdp : Boolean(src.openPdp),
     pdpMode: src.pdpMode === "all" ? "all" : "smart",
-    delaySec: Math.round(clamp(src.delaySec, 1.5, 15, base.delaySec) * 10) / 10,
-    concurrency: Math.round(clamp(src.concurrency, 1, 3, base.concurrency)),
-    maxPdpPerPage: Math.round(clamp(src.maxPdpPerPage, 1, 60, base.maxPdpPerPage)),
+    delaySec: Math.round(clamp(src.delaySec, 0.5, 30, base.delaySec) * 10) / 10,
+    concurrency: Math.round(clamp(src.concurrency, 1, 10, base.concurrency)),
+    maxPdpPerPage: Math.round(clamp(src.maxPdpPerPage, 1, 100, base.maxPdpPerPage)),
     batchSkuCount: Math.round(clamp(src.batchSkuCount, 0, 100, base.batchSkuCount)),
   };
 }

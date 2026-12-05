@@ -1,4 +1,4 @@
-/* Popup UI controller for ERP Smart Pricing Price Clipper v1.4.0. */
+/* Popup UI controller for ERP Smart Pricing Price Clipper v1.4.1. */
 (function () {
   "use strict";
 
