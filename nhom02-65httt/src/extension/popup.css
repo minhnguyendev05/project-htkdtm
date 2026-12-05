@@ -284,6 +284,13 @@ select {
   font-weight: 600;
 }
 
+.auto-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .auto-bar .btn {
   padding: 4px 8px;
   font-size: 11px;

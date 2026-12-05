@@ -9,7 +9,7 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-title">ERP Price Clipper <span class="ver">v1.4.2</span></div>
+      <div class="brand-title">ERP Price Clipper <span class="ver">v1.4.3</span></div>
       <div class="brand-sub" id="authStatusText">Chưa kết nối ERP</div>
     </div>
     <div class="topbar-actions">
@@ -58,8 +58,11 @@
   <div id="syncBanner" class="sync-banner hidden"></div>
   <div id="autoRunnerBar" class="auto-bar hidden">
     <div id="autoRunnerText" class="auto-bar-text"></div>
-    <button id="stopAutoBtn" class="btn btn-danger hidden">Dừng ngay</button>
-    <button id="dismissAutoBtn" class="btn btn-secondary hidden">Ẩn</button>
+    <div class="auto-bar-actions">
+      <button id="resumeAutoBtn" class="btn btn-primary hidden" title="Chạy tiếp từ vị trí vừa tạm dừng">Tiếp tục</button>
+      <button id="stopAutoBtn" class="btn btn-danger hidden">Dừng ngay</button>
+      <button id="dismissAutoBtn" class="btn btn-secondary hidden">Ẩn</button>
+    </div>
   </div>
 
   <details id="autoSettingsBox" class="auto-settings">
@@ -111,6 +114,19 @@
           <option value="6">6 tab</option>
           <option value="8">8 tab</option>
           <option value="10">10 tab</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Giãn cách mở tab</span>
+        <select id="cfgTabStaggerSec" title="Chờ giữa mỗi tab SP khi mở nền để tránh mở cùng lúc">
+          <option value="0">0s (mở cùng lúc)</option>
+          <option value="0.5">0.5 giây</option>
+          <option value="1">1.0 giây</option>
+          <option value="1.5" selected>1.5 giây</option>
+          <option value="2">2.0 giây</option>
+          <option value="3">3.0 giây</option>
+          <option value="4">4.0 giây</option>
+          <option value="5">5.0 giây</option>
         </select>
       </label>
       <label class="field">

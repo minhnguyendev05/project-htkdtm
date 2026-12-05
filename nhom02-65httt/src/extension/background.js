@@ -14,6 +14,7 @@ const DEFAULT_STATE = {
   visitedSkus: {},
   capturedPdpTabs: {},
   pdpVisitedIds: {},
+  resumeContext: null,
   autoSync: true,
   lastSyncSummary: null,
   autoConfig: {
@@ -21,6 +22,7 @@ const DEFAULT_STATE = {
     openPdp: true,
     pdpMode: "smart",
     delaySec: 3.5,
+    tabStaggerSec: 1.5,
     concurrency: 2,
     maxPdpPerPage: 20,
     batchSkuCount: 5,
@@ -55,10 +57,29 @@ function normalizeAutoConfig(raw) {
     openPdp: src.openPdp === undefined ? base.openPdp : Boolean(src.openPdp),
     pdpMode: src.pdpMode === "all" ? "all" : "smart",
     delaySec: Math.round(clamp(src.delaySec, 0.5, 30, base.delaySec) * 10) / 10,
+    tabStaggerSec: Math.round(clamp(src.tabStaggerSec, 0, 15, base.tabStaggerSec) * 10) / 10,
     concurrency: Math.round(clamp(src.concurrency, 1, 10, base.concurrency)),
     maxPdpPerPage: Math.round(clamp(src.maxPdpPerPage, 1, 100, base.maxPdpPerPage)),
     batchSkuCount: Math.round(clamp(src.batchSkuCount, 0, 100, base.batchSkuCount)),
   };
+}
+
+function mergeRunnerCfg(baseCfg, override) {
+  const clean = normalizeAutoConfig({ ...baseCfg, ...(override || {}) });
+  if (override && typeof override === "object") {
+    for (const k of [
+      "_pdpTimeoutMs",
+      "_pdpApiGraceMs",
+      "_pdpDomGraceMs",
+      "_postNavWaitMs",
+      "_reloadDelayMs",
+      "_tabStaggerMs",
+      "_scrollOptions",
+    ]) {
+      if (override[k] !== undefined) clean[k] = override[k];
+    }
+  }
+  return clean;
 }
 
 function isChallengeOrLoginUrl(urlStr) {
@@ -861,25 +882,29 @@ async function openCaptureAndClosePdp(link, cfg) {
   return { captured: Boolean(outcome.captured), closed };
 }
 
-async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 1, skuTotal = 1 } = {}) {
+async function runAutoBrowseOnTab(
+  searchTabId,
+  cfg,
+  { skuLabel = "", skuIndex = 1, skuTotal = 1, startPage = 1 } = {}
+) {
   const prefix = skuTotal > 1 ? `SKU ${skuIndex}/${skuTotal} (${skuLabel}) · ` : "";
-  let effectiveMaxPages = cfg.maxPages;
-  let reloadedSinglePageOnce = false;
+  let effectiveMaxPages = Math.max(cfg.maxPages, startPage);
+  let reloadedSinglePageOnce = startPage > 1;
   let prevPageSig = "";
-  let pagesCompleted = 0;
+  let pagesCompleted = Math.max(0, startPage - 1);
 
-  for (let page = 1; page <= effectiveMaxPages; page++) {
-    if (runnerStopRequested) return { stopped: true };
+  for (let page = startPage; page <= effectiveMaxPages; page++) {
+    if (runnerStopRequested) return { stopped: true, lastPage: page };
 
     let tabInfo;
     try {
       tabInfo = await chrome.tabs.get(searchTabId);
     } catch (_) {
-      return { stopped: true, reason: "Tab tìm kiếm đã bị đóng." };
+      return { stopped: true, reason: "Tab tìm kiếm đã bị đóng.", lastPage: page };
     }
-    if (!tabInfo) return { stopped: true, reason: "Tab tìm kiếm đã bị đóng." };
+    if (!tabInfo) return { stopped: true, reason: "Tab tìm kiếm đã bị đóng.", lastPage: page };
     if (isChallengeOrLoginUrl(tabInfo.url)) {
-      return { challengeDetected: true, url: tabInfo.url };
+      return { challengeDetected: true, url: tabInfo.url, lastPage: page };
     }
 
     await updateRunnerState({
@@ -899,13 +924,16 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
       options: cfg._scrollOptions || {},
     });
     if (scrollRes.challengeDetected) {
-      return { challengeDetected: true, reason: scrollRes.reason };
+      return { challengeDetected: true, reason: scrollRes.reason, lastPage: page };
     }
     if (runnerStopRequested || scrollRes.stopped) {
-      return { stopped: true };
+      return { stopped: true, lastPage: page };
     }
     if (!scrollRes.ok) {
-      return { error: scrollRes.error || "Tab tìm kiếm chưa sẵn sàng (hãy F5 tab Shopee)." };
+      return {
+        error: scrollRes.error || "Tab tìm kiếm chưa sẵn sàng (hãy F5 tab Shopee).",
+        lastPage: page,
+      };
     }
 
     if (
@@ -919,25 +947,25 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
         message: `${prefix}Chỉ thấy 1 trang — tải lại 1 lần để kiểm tra số trang thực...`,
       });
       const reloadDelay = Number(cfg._reloadDelayMs) >= 0 ? Number(cfg._reloadDelayMs) : 1200;
-      if (!(await sleepWithStop(reloadDelay))) return { stopped: true };
+      if (!(await sleepWithStop(reloadDelay))) return { stopped: true, lastPage: page };
 
       await chrome.tabs.reload(searchTabId);
       const loadRes = await waitForTabComplete(searchTabId, 15000);
       if (loadRes.challengeDetected) {
-        return { challengeDetected: true, url: loadRes.url };
+        return { challengeDetected: true, url: loadRes.url, lastPage: page };
       }
-      if (loadRes.stopped || runnerStopRequested) return { stopped: true };
+      if (loadRes.stopped || runnerStopRequested) return { stopped: true, lastPage: page };
       const postNavWait = Number(cfg._postNavWaitMs) >= 0 ? Number(cfg._postNavWaitMs) : 2200;
-      if (!(await sleepWithStop(postNavWait))) return { stopped: true };
+      if (!(await sleepWithStop(postNavWait))) return { stopped: true, lastPage: page };
 
       try {
         tabInfo = await chrome.tabs.get(searchTabId);
       } catch (_) {
-        return { stopped: true, reason: "Tab tìm kiếm đã bị đóng." };
+        return { stopped: true, reason: "Tab tìm kiếm đã bị đóng.", lastPage: page };
       }
-      if (!tabInfo) return { stopped: true, reason: "Tab tìm kiếm đã bị đóng." };
+      if (!tabInfo) return { stopped: true, reason: "Tab tìm kiếm đã bị đóng.", lastPage: page };
       if (isChallengeOrLoginUrl(tabInfo.url)) {
-        return { challengeDetected: true, url: tabInfo.url };
+        return { challengeDetected: true, url: tabInfo.url, lastPage: page };
       }
 
       scrollRes = await sendTabMessageSafe(searchTabId, {
@@ -945,18 +973,21 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
         options: cfg._scrollOptions || {},
       });
       if (scrollRes.challengeDetected) {
-        return { challengeDetected: true, reason: scrollRes.reason };
+        return { challengeDetected: true, reason: scrollRes.reason, lastPage: page };
       }
       if (runnerStopRequested || scrollRes.stopped) {
-        return { stopped: true };
+        return { stopped: true, lastPage: page };
       }
       if (!scrollRes.ok) {
-        return { error: scrollRes.error || "Tab tìm kiếm chưa sẵn sàng sau khi tải lại." };
+        return {
+          error: scrollRes.error || "Tab tìm kiếm chưa sẵn sàng sau khi tải lại.",
+          lastPage: page,
+        };
       }
     }
 
     if (typeof scrollRes.totalPages === "number" && scrollRes.totalPages >= 1) {
-      effectiveMaxPages = Math.min(cfg.maxPages, scrollRes.totalPages);
+      effectiveMaxPages = Math.max(page, Math.min(cfg.maxPages, scrollRes.totalPages));
       await updateRunnerState({ maxPages: effectiveMaxPages });
     } else if (scrollRes.reachedEnd) {
       effectiveMaxPages = page;
@@ -965,7 +996,7 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
 
     const links = Array.isArray(scrollRes.links) ? scrollRes.links : [];
     const pageSig = `${tabInfo.url || ""}|${links.slice(0, 5).map((l) => l.itemId).join(",")}`;
-    if (page > 1 && prevPageSig && pageSig === prevPageSig) {
+    if (page > startPage && prevPageSig && pageSig === prevPageSig) {
       effectiveMaxPages = page - 1;
       await updateRunnerState({ maxPages: effectiveMaxPages });
       break;
@@ -985,18 +1016,47 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
         });
 
         for (let i = 0; i < queue.length; i += cfg.concurrency) {
-          if (runnerStopRequested) return { stopped: true };
+          if (runnerStopRequested) return { stopped: true, lastPage: page };
           const chunk = queue.slice(i, i + cfg.concurrency);
-          const results = await Promise.all(chunk.map((item) => openCaptureAndClosePdp(item, cfg)));
+          let chunkChallenge = null;
+          const inFlight = [];
 
+          for (let j = 0; j < chunk.length; j++) {
+            if (runnerStopRequested || chunkChallenge) break;
+            const p = openCaptureAndClosePdp(chunk[j], cfg).then((r) => {
+              if (r && r.challengeDetected) chunkChallenge = r;
+              return r;
+            });
+            inFlight.push(p);
+
+            if (j + 1 < chunk.length) {
+              const staggerMs =
+                cfg._tabStaggerMs !== undefined
+                  ? Number(cfg._tabStaggerMs)
+                  : cfg.tabStaggerSec > 0
+                    ? jitterMs(cfg.tabStaggerSec * 1000)
+                    : 0;
+              if (staggerMs > 0) {
+                const staggerEnd = Date.now() + staggerMs;
+                while (Date.now() < staggerEnd) {
+                  if (runnerStopRequested || chunkChallenge) break;
+                  await new Promise((res) =>
+                    setTimeout(res, Math.min(100, Math.max(15, staggerEnd - Date.now())))
+                  );
+                }
+              }
+            }
+          }
+
+          const results = await Promise.all(inFlight);
           let closedInChunk = 0;
           for (const r of results) {
-            if (r.challengeDetected) {
-              return { challengeDetected: true, url: r.url };
+            if (r && r.challengeDetected) {
+              return { challengeDetected: true, url: r.url, lastPage: page };
             }
-            if (r.closed) closedInChunk += 1;
+            if (r && r.closed) closedInChunk += 1;
           }
-          pdpDone += chunk.length;
+          pdpDone += inFlight.length;
           const curState = await getState();
           await updateRunnerState({
             pdpDone,
@@ -1005,10 +1065,10 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
             message: `${prefix}Trang ${page}/${effectiveMaxPages} — mở/đóng SP ${pdpDone}/${queue.length}`,
           });
 
-          if (runnerStopRequested) return { stopped: true };
+          if (runnerStopRequested) return { stopped: true, lastPage: page };
           if (i + cfg.concurrency < queue.length) {
             const okDelay = await sleepWithStop(jitterMs(cfg.delaySec * 1000));
-            if (!okDelay) return { stopped: true };
+            if (!okDelay) return { stopped: true, lastPage: page };
           }
         }
       }
@@ -1036,11 +1096,11 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
         message: `${prefix}Chờ chuyển sang trang ${page + 1}/${effectiveMaxPages}...`,
       });
       const okWait = await sleepWithStop(jitterMs(cfg.delaySec * 1000));
-      if (!okWait) return { stopped: true };
+      if (!okWait) return { stopped: true, lastPage: page + 1 };
 
       const navRes = await sendTabMessageSafe(searchTabId, { type: "GO_NEXT_PAGE" }, 1);
       if (navRes.challengeDetected) {
-        return { challengeDetected: true, reason: navRes.reason };
+        return { challengeDetected: true, reason: navRes.reason, lastPage: page + 1 };
       }
       if (!navRes.ok) {
         effectiveMaxPages = page;
@@ -1053,12 +1113,12 @@ async function runAutoBrowseOnTab(searchTabId, cfg, { skuLabel = "", skuIndex = 
         await chrome.tabs.update(searchTabId, { url: navRes.nextUrl });
         const loadRes = await waitForTabComplete(searchTabId, 15000);
         if (loadRes.challengeDetected) {
-          return { challengeDetected: true, url: loadRes.url };
+          return { challengeDetected: true, url: loadRes.url, lastPage: page + 1 };
         }
-        if (loadRes.stopped || runnerStopRequested) return { stopped: true };
-        if (!(await sleepWithStop(postNavWait))) return { stopped: true };
+        if (loadRes.stopped || runnerStopRequested) return { stopped: true, lastPage: page + 1 };
+        if (!(await sleepWithStop(postNavWait))) return { stopped: true, lastPage: page + 1 };
       } else {
-        if (!(await sleepWithStop(postNavWait + 500))) return { stopped: true };
+        if (!(await sleepWithStop(postNavWait + 500))) return { stopped: true, lastPage: page + 1 };
       }
     }
   }
@@ -1107,45 +1167,37 @@ async function finishRunnerOutcome(outcome, successMsg) {
   });
 }
 
-async function startAutoCurrentTab(configOverride) {
+async function startAutoCurrentTab(configOverride, resumeOpts = null) {
   if (activeRunnerPromise) {
     throw new Error("Đang có phiên tự động chạy. Hãy bấm 'Dừng ngay' trước.");
   }
-  const activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
-  const tab = activeTabs && activeTabs[0];
-  if (!tab || !tab.id || !isSupportedMarketplaceUrl(tab.url)) {
+  let targetTab = null;
+  if (resumeOpts && resumeOpts.searchTabId) {
+    try {
+      targetTab = await chrome.tabs.get(resumeOpts.searchTabId);
+    } catch (_) {
+      targetTab = null;
+    }
+  }
+  if (!targetTab) {
+    const activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    targetTab = activeTabs && activeTabs[0];
+  }
+  if (!targetTab || !targetTab.id || !isSupportedMarketplaceUrl(targetTab.url)) {
     throw new Error("Hãy mở trang tìm kiếm Shopee, Lazada hoặc TikTok Shop rồi mới bấm Tự chạy.");
   }
-  if (isChallengeOrLoginUrl(tab.url)) {
-    throw new Error("Trang hiện tại đang là trang đăng nhập/xác minh — vui lòng tự xử lý trước.");
+  if (isChallengeOrLoginUrl(targetTab.url)) {
+    throw new Error("Trang hiện tại vẫn là trang đăng nhập/xác minh — vui lòng tự xử lý xong rồi bấm Tiếp tục.");
   }
 
   const state = await getState();
-  const cfg = {
-    ...normalizeAutoConfig({ ...state.autoConfig, ...(configOverride || {}) }),
-    ...(configOverride && configOverride._pdpTimeoutMs
-      ? { _pdpTimeoutMs: configOverride._pdpTimeoutMs }
-      : {}),
-    ...(configOverride && configOverride._pdpApiGraceMs !== undefined
-      ? { _pdpApiGraceMs: configOverride._pdpApiGraceMs }
-      : {}),
-    ...(configOverride && configOverride._pdpDomGraceMs !== undefined
-      ? { _pdpDomGraceMs: configOverride._pdpDomGraceMs }
-      : {}),
-    ...(configOverride && configOverride._postNavWaitMs !== undefined
-      ? { _postNavWaitMs: configOverride._postNavWaitMs }
-      : {}),
-    ...(configOverride && configOverride._reloadDelayMs !== undefined
-      ? { _reloadDelayMs: configOverride._reloadDelayMs }
-      : {}),
-    ...(configOverride && configOverride._scrollOptions
-      ? { _scrollOptions: configOverride._scrollOptions }
-      : {}),
-  };
+  const cfg = mergeRunnerCfg(state.autoConfig, configOverride);
+  const startPage = Math.max(1, (resumeOpts && resumeOpts.startPage) || 1);
+  const initialClosed = Math.max(0, (resumeOpts && resumeOpts.initialTabsClosed) || 0);
 
   runnerStopRequested = false;
-  activeSearchTabId = tab.id;
-  await saveState({ autoConfig: normalizeAutoConfig(cfg) });
+  activeSearchTabId = targetTab.id;
+  await saveState({ autoConfig: normalizeAutoConfig(cfg), resumeContext: null });
   await updateRunnerState({
     running: true,
     mode: "current_tab",
@@ -1153,18 +1205,40 @@ async function startAutoCurrentTab(configOverride) {
     skuCode: "",
     skuIndex: 1,
     skuTotal: 1,
-    currentPage: 1,
-    maxPages: cfg.maxPages,
+    currentPage: startPage,
+    maxPages: Math.max(cfg.maxPages, startPage),
     pdpDone: 0,
     pdpTotal: 0,
-    tabsClosed: 0,
+    tabsClosed: initialClosed,
     error: null,
-    message: `Bắt đầu tự chạy tab hiện tại (tối đa ${cfg.maxPages} trang)...`,
+    message: resumeOpts
+      ? `Tiếp tục duyệt từ trang ${startPage}/${cfg.maxPages}...`
+      : `Bắt đầu tự chạy tab hiện tại (tối đa ${cfg.maxPages} trang)...`,
   });
 
   activeRunnerPromise = (async () => {
     try {
-      const outcome = await runAutoBrowseOnTab(tab.id, cfg, { skuIndex: 1, skuTotal: 1 });
+      const outcome = await runAutoBrowseOnTab(targetTab.id, cfg, {
+        skuIndex: 1,
+        skuTotal: 1,
+        startPage,
+      });
+      const stAfter = await getState();
+      const closedTotal = (stAfter.autoRunner && stAfter.autoRunner.tabsClosed) || initialClosed;
+      if (outcome && (outcome.challengeDetected || outcome.stopped)) {
+        await enqueueMutation(() =>
+          saveState({
+            resumeContext: {
+              mode: "current_tab",
+              searchTabId: targetTab.id,
+              page: outcome.lastPage || startPage,
+              tabsClosed: closedTotal,
+            },
+          })
+        );
+      } else {
+        await enqueueMutation(() => saveState({ resumeContext: null }));
+      }
       const donePages = (outcome && outcome.pagesCompleted) || cfg.maxPages;
       const totalPagesShown = (outcome && outcome.effectiveMaxPages) || cfg.maxPages;
       await finishRunnerOutcome(
@@ -1181,28 +1255,29 @@ async function startAutoCurrentTab(configOverride) {
   return getState();
 }
 
-async function startAutoSkuBatch({ platform = "shopee", skuCodes = null, config = null } = {}) {
+function appendPageToSearchUrl(baseUrl, platform, pageNum) {
+  if (!pageNum || pageNum <= 1) return baseUrl;
+  try {
+    const u = new URL(baseUrl);
+    if (platform === "shopee") u.searchParams.set("page", String(pageNum - 1));
+    else if (platform === "lazada") u.searchParams.set("page", String(pageNum));
+    return u.toString();
+  } catch (_) {
+    return baseUrl;
+  }
+}
+
+async function startAutoSkuBatch({
+  platform = "shopee",
+  skuCodes = null,
+  config = null,
+  resumeOpts = null,
+} = {}) {
   if (activeRunnerPromise) {
     throw new Error("Đang có phiên tự động chạy. Hãy bấm 'Dừng ngay' trước.");
   }
   const state = await getState();
-  const cfg = {
-    ...normalizeAutoConfig({ ...state.autoConfig, ...(config || {}) }),
-    ...(config && config._pdpTimeoutMs ? { _pdpTimeoutMs: config._pdpTimeoutMs } : {}),
-    ...(config && config._pdpApiGraceMs !== undefined
-      ? { _pdpApiGraceMs: config._pdpApiGraceMs }
-      : {}),
-    ...(config && config._pdpDomGraceMs !== undefined
-      ? { _pdpDomGraceMs: config._pdpDomGraceMs }
-      : {}),
-    ...(config && config._postNavWaitMs !== undefined
-      ? { _postNavWaitMs: config._postNavWaitMs }
-      : {}),
-    ...(config && config._reloadDelayMs !== undefined
-      ? { _reloadDelayMs: config._reloadDelayMs }
-      : {}),
-    ...(config && config._scrollOptions ? { _scrollOptions: config._scrollOptions } : {}),
-  };
+  const cfg = mergeRunnerCfg(state.autoConfig, config);
 
   const allSkus = state.erpSkus || [];
   if (allSkus.length === 0) {
@@ -1212,8 +1287,8 @@ async function startAutoSkuBatch({ platform = "shopee", skuCodes = null, config 
   const visitedMap = state.visitedSkus || {};
   let selectedSkus;
   if (Array.isArray(skuCodes) && skuCodes.length > 0) {
-    const codeSet = new Set(skuCodes);
-    selectedSkus = allSkus.filter((s) => codeSet.has(s.skuCode));
+    const byCode = new Map(allSkus.map((s) => [s.skuCode, s]));
+    selectedSkus = skuCodes.map((c) => byCode.get(c)).filter(Boolean);
   } else {
     const unvisited = allSkus.filter((s) => !(visitedMap[s.skuCode] || []).includes(platform));
     selectedSkus = cfg.batchSkuCount > 0 ? unvisited.slice(0, cfg.batchSkuCount) : unvisited;
@@ -1223,85 +1298,136 @@ async function startAutoSkuBatch({ platform = "shopee", skuCodes = null, config 
     throw new Error("Không còn SKU nào chưa duyệt trong bộ lọc hiện tại.");
   }
 
+  const startSkuIdx = Math.min(
+    selectedSkus.length - 1,
+    Math.max(0, (resumeOpts && resumeOpts.startSkuIndex) || 0)
+  );
+  const startPageForFirst = Math.max(1, (resumeOpts && resumeOpts.startPage) || 1);
+  const initialClosed = Math.max(0, (resumeOpts && resumeOpts.initialTabsClosed) || 0);
+  const savedCodes = selectedSkus.map((s) => s.skuCode);
+
   runnerStopRequested = false;
-  await saveState({ autoConfig: normalizeAutoConfig(cfg) });
+  await saveState({ autoConfig: normalizeAutoConfig(cfg), resumeContext: null });
   await updateRunnerState({
     running: true,
     mode: "sku_batch",
     phase: "scrolling",
-    skuCode: selectedSkus[0].skuCode,
-    skuIndex: 1,
+    skuCode: selectedSkus[startSkuIdx].skuCode,
+    skuIndex: startSkuIdx + 1,
     skuTotal: selectedSkus.length,
-    currentPage: 1,
-    maxPages: cfg.maxPages,
+    currentPage: startPageForFirst,
+    maxPages: Math.max(cfg.maxPages, startPageForFirst),
     pdpDone: 0,
     pdpTotal: 0,
-    tabsClosed: 0,
+    tabsClosed: initialClosed,
     error: null,
-    message: `Bắt đầu tự chạy ${selectedSkus.length} SKU trên ${platform.toUpperCase()}...`,
+    message: resumeOpts
+      ? `Tiếp tục SKU ${startSkuIdx + 1}/${selectedSkus.length} (${selectedSkus[startSkuIdx].skuCode}) · Trang ${startPageForFirst}...`
+      : `Bắt đầu tự chạy ${selectedSkus.length} SKU trên ${platform.toUpperCase()}...`,
   });
 
   activeRunnerPromise = (async () => {
-    let completedSkus = 0;
+    let completedSkus = startSkuIdx;
+    const saveResume = async (skuIdx, pageNum, tabId) => {
+      const curSt = await getState();
+      const closedNow = (curSt.autoRunner && curSt.autoRunner.tabsClosed) || initialClosed;
+      await enqueueMutation(() =>
+        saveState({
+          resumeContext: {
+            mode: "sku_batch",
+            platform,
+            skuCodes: savedCodes,
+            skuIndex: skuIdx,
+            page: pageNum,
+            searchTabId: tabId,
+            tabsClosed: closedNow,
+          },
+        })
+      );
+    };
+
     try {
-      for (let idx = 0; idx < selectedSkus.length; idx++) {
+      for (let idx = startSkuIdx; idx < selectedSkus.length; idx++) {
+        const isFirstResumed = Boolean(resumeOpts && idx === startSkuIdx);
+        const pageForSku = isFirstResumed ? startPageForFirst : 1;
+
         if (runnerStopRequested) {
+          await saveResume(idx, pageForSku, activeSearchTabId);
           await finishRunnerOutcome({ stopped: true }, "");
           return;
         }
         const sku = selectedSkus[idx];
         const kw = H.buildSmartKeyword(sku);
-        const searchUrl = H.buildSearchUrl(platform, kw);
-        if (!searchUrl) continue;
+        const baseSearchUrl = H.buildSearchUrl(platform, kw);
+        if (!baseSearchUrl) continue;
+        const navUrl = appendPageToSearchUrl(baseSearchUrl, platform, pageForSku);
 
         await updateRunnerState({
           phase: "scrolling",
           skuCode: sku.skuCode,
           skuIndex: idx + 1,
           skuTotal: selectedSkus.length,
-          currentPage: 1,
+          currentPage: pageForSku,
           pdpDone: 0,
           pdpTotal: 0,
-          message: `SKU ${idx + 1}/${selectedSkus.length}: mở tìm kiếm ${sku.skuCode} (${kw})...`,
+          message: isFirstResumed
+            ? `Tiếp tục SKU ${idx + 1}/${selectedSkus.length}: ${sku.skuCode} (Trang ${pageForSku})...`
+            : `SKU ${idx + 1}/${selectedSkus.length}: mở tìm kiếm ${sku.skuCode} (${kw})...`,
         });
 
-        let searchTabStillExists = false;
-        if (activeSearchTabId) {
+        let reusedExistingPage = false;
+        if (isFirstResumed && resumeOpts.searchTabId) {
           try {
-            const existing = await chrome.tabs.get(activeSearchTabId);
-            searchTabStillExists = Boolean(existing && existing.id);
-          } catch (_) {
-            searchTabStillExists = false;
+            const curTab = await chrome.tabs.get(resumeOpts.searchTabId);
+            if (curTab && curTab.id && !isChallengeOrLoginUrl(curTab.url) && isSupportedMarketplaceUrl(curTab.url)) {
+              activeSearchTabId = curTab.id;
+              reusedExistingPage = true;
+            }
+          } catch (_) {}
+        }
+
+        if (!reusedExistingPage) {
+          let searchTabStillExists = false;
+          if (activeSearchTabId) {
+            try {
+              const existing = await chrome.tabs.get(activeSearchTabId);
+              searchTabStillExists = Boolean(existing && existing.id);
+            } catch (_) {
+              searchTabStillExists = false;
+            }
           }
-        }
 
-        if (!searchTabStillExists) {
-          const created = await chrome.tabs.create({ url: searchUrl, active: true });
-          activeSearchTabId = created && created.id ? created.id : null;
-        } else {
-          await chrome.tabs.update(activeSearchTabId, { url: searchUrl });
-        }
+          if (!searchTabStillExists) {
+            const created = await chrome.tabs.create({ url: navUrl, active: true });
+            activeSearchTabId = created && created.id ? created.id : null;
+          } else {
+            await chrome.tabs.update(activeSearchTabId, { url: navUrl });
+          }
 
-        if (!activeSearchTabId) {
-          await finishRunnerOutcome({ error: "Không mở được tab tìm kiếm." }, "");
-          return;
-        }
+          if (!activeSearchTabId) {
+            await finishRunnerOutcome({ error: "Không mở được tab tìm kiếm." }, "");
+            return;
+          }
 
-        const loadRes = await waitForTabComplete(activeSearchTabId, 15000);
-        if (loadRes.challengeDetected) {
-          await finishRunnerOutcome({ challengeDetected: true, url: loadRes.url }, "");
-          return;
-        }
-        if (loadRes.stopped || runnerStopRequested) {
-          await finishRunnerOutcome({ stopped: true }, "");
-          return;
-        }
+          const loadRes = await waitForTabComplete(activeSearchTabId, 15000);
+          if (loadRes.challengeDetected) {
+            await saveResume(idx, pageForSku, activeSearchTabId);
+            await finishRunnerOutcome({ challengeDetected: true, url: loadRes.url }, "");
+            return;
+          }
+          if (loadRes.stopped || runnerStopRequested) {
+            await saveResume(idx, pageForSku, activeSearchTabId);
+            await finishRunnerOutcome({ stopped: true }, "");
+            return;
+          }
 
-        const settleAfterNav =
-          Number(cfg._postNavWaitMs) >= 0 ? Number(cfg._postNavWaitMs) : 2000;
-        if (!(await sleepWithStop(settleAfterNav))) {
-          await finishRunnerOutcome({ stopped: true }, "");
-          return;
+          const settleAfterNav =
+            Number(cfg._postNavWaitMs) >= 0 ? Number(cfg._postNavWaitMs) : 2000;
+          if (!(await sleepWithStop(settleAfterNav))) {
+            await saveResume(idx, pageForSku, activeSearchTabId);
+            await finishRunnerOutcome({ stopped: true }, "");
+            return;
+          }
         }
 
         await markSkuVisited(sku.skuCode, platform);
@@ -1310,8 +1436,12 @@ async function startAutoSkuBatch({ platform = "shopee", skuCodes = null, config 
           skuLabel: sku.skuCode,
           skuIndex: idx + 1,
           skuTotal: selectedSkus.length,
+          startPage: pageForSku,
         });
         if (outcome.challengeDetected || outcome.stopped || outcome.error) {
+          if (outcome.challengeDetected || outcome.stopped) {
+            await saveResume(idx, outcome.lastPage || pageForSku, activeSearchTabId);
+          }
           await finishRunnerOutcome(outcome, "");
           return;
         }
@@ -1323,11 +1453,13 @@ async function startAutoSkuBatch({ platform = "shopee", skuCodes = null, config 
             message: `Xong ${sku.skuCode}, nghỉ ngắn trước khi sang SKU ${idx + 2}/${selectedSkus.length}...`,
           });
           if (!(await sleepWithStop(jitterMs(cfg.delaySec * 1000)))) {
+            await saveResume(idx + 1, 1, activeSearchTabId);
             await finishRunnerOutcome({ stopped: true }, "");
             return;
           }
         }
       }
+      await enqueueMutation(() => saveState({ resumeContext: null }));
       await finishRunnerOutcome(
         { ok: true },
         `Hoàn thành ${completedSkus}/${selectedSkus.length} SKU`
@@ -1340,6 +1472,48 @@ async function startAutoSkuBatch({ platform = "shopee", skuCodes = null, config 
   })();
 
   return getState();
+}
+
+async function resumeAutoRunner(configOverride = null) {
+  if (activeRunnerPromise) {
+    throw new Error("Phiên tự động vẫn đang chạy.");
+  }
+  const state = await getState();
+  const ctx = state.resumeContext;
+  if (!ctx || !ctx.mode) {
+    throw new Error("Không có phiên tạm dừng nào để tiếp tục.");
+  }
+  if (ctx.searchTabId) {
+    try {
+      const tab = await chrome.tabs.get(ctx.searchTabId);
+      if (tab && isChallengeOrLoginUrl(tab.url)) {
+        throw new Error(
+          "Tab hiện tại vẫn đang ở trang đăng nhập/CAPTCHA. Hãy hoàn tất xác minh trên tab Shopee rồi mới bấm Tiếp tục."
+        );
+      }
+    } catch (err) {
+      if (err && /CAPTCHA|xác minh/i.test(err.message || "")) throw err;
+    }
+  }
+
+  if (ctx.mode === "current_tab") {
+    return startAutoCurrentTab(configOverride, {
+      searchTabId: ctx.searchTabId,
+      startPage: ctx.page || 1,
+      initialTabsClosed: ctx.tabsClosed || 0,
+    });
+  }
+  return startAutoSkuBatch({
+    platform: ctx.platform || "shopee",
+    skuCodes: ctx.skuCodes || null,
+    config: configOverride,
+    resumeOpts: {
+      startSkuIndex: ctx.skuIndex || 0,
+      startPage: ctx.page || 1,
+      searchTabId: ctx.searchTabId || null,
+      initialTabsClosed: ctx.tabsClosed || 0,
+    },
+  });
 }
 
 async function stopAutoRunner() {
@@ -1450,6 +1624,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         case "STOP_AUTO_RUNNER": {
           const st = await stopAutoRunner();
           sendResponse({ ok: true, state: st });
+          return;
+        }
+        case "RESUME_AUTO_RUNNER": {
+          const st = await resumeAutoRunner(msg.autoConfig || null);
+          sendResponse({ ok: true, resumed: true, state: st });
           return;
         }
         case "LOGIN": {

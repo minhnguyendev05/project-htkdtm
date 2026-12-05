@@ -1,4 +1,4 @@
-/* Popup UI controller for ERP Smart Pricing Price Clipper v1.4.2. */
+/* Popup UI controller for ERP Smart Pricing Price Clipper v1.4.3. */
 (function () {
   "use strict";
 
@@ -27,6 +27,7 @@
     syncBanner: document.getElementById("syncBanner"),
     autoRunnerBar: document.getElementById("autoRunnerBar"),
     autoRunnerText: document.getElementById("autoRunnerText"),
+    resumeAutoBtn: document.getElementById("resumeAutoBtn"),
     stopAutoBtn: document.getElementById("stopAutoBtn"),
     dismissAutoBtn: document.getElementById("dismissAutoBtn"),
     autoSettingsSummary: document.getElementById("autoSettingsSummary"),
@@ -34,6 +35,7 @@
     cfgDelaySec: document.getElementById("cfgDelaySec"),
     cfgPdpMode: document.getElementById("cfgPdpMode"),
     cfgConcurrency: document.getElementById("cfgConcurrency"),
+    cfgTabStaggerSec: document.getElementById("cfgTabStaggerSec"),
     cfgMaxPdpPerPage: document.getElementById("cfgMaxPdpPerPage"),
     cfgOpenPdp: document.getElementById("cfgOpenPdp"),
     skuTabCount: document.getElementById("skuTabCount"),
@@ -359,6 +361,7 @@
     setIfIdle(els.cfgDelaySec, cfg.delaySec ?? 3.5);
     setIfIdle(els.cfgPdpMode, cfg.pdpMode || "smart");
     setIfIdle(els.cfgConcurrency, cfg.concurrency ?? 2);
+    setIfIdle(els.cfgTabStaggerSec, cfg.tabStaggerSec ?? 1.5);
     setIfIdle(els.cfgMaxPdpPerPage, cfg.maxPdpPerPage ?? 20);
     setIfIdle(els.batchSkuCountSelect, cfg.batchSkuCount ?? 5);
     if (els.cfgOpenPdp && document.activeElement !== els.cfgOpenPdp) {
@@ -372,13 +375,18 @@
             ? "tất cả SP"
             : "SP thông minh";
       els.autoSettingsSummary.textContent =
-        `Cấu hình tự động (${cfg.maxPages ?? 2} trang · delay ${cfg.delaySec ?? 3.5}s · ${pdpText})`;
+        `Cấu hình tự động (${cfg.maxPages ?? 2} trang · giãn tab ${cfg.tabStaggerSec ?? 1.5}s · ${pdpText})`;
     }
   }
 
   function renderAutoRunner(state) {
     const runner = state.autoRunner || {};
     const isRunning = Boolean(runner.running);
+    const canResume =
+      !isRunning &&
+      Boolean(state.resumeContext && state.resumeContext.mode) &&
+      (runner.phase === "paused_challenge" || runner.phase === "stopped");
+
     if (els.startAutoTabBtn) els.startAutoTabBtn.disabled = isRunning;
     if (els.startSkuBatchBtn) {
       els.startSkuBatchBtn.disabled = isRunning || (state.erpSkus || []).length === 0;
@@ -394,10 +402,12 @@
     els.autoRunnerBar.classList.remove("hidden", "running", "done", "error", "stopped");
     if (isRunning) {
       els.autoRunnerBar.classList.add("running");
+      if (els.resumeAutoBtn) els.resumeAutoBtn.classList.add("hidden");
       els.stopAutoBtn.classList.remove("hidden");
       els.dismissAutoBtn.classList.add("hidden");
     } else {
       els.stopAutoBtn.classList.add("hidden");
+      if (els.resumeAutoBtn) els.resumeAutoBtn.classList.toggle("hidden", !canResume);
       els.dismissAutoBtn.classList.remove("hidden");
       if (runner.phase === "paused_challenge" || runner.phase === "error" || runner.error) {
         els.autoRunnerBar.classList.add("error");
@@ -687,6 +697,7 @@
     return {
       maxPages: Number(els.cfgMaxPages ? els.cfgMaxPages.value : 2),
       delaySec: Number(els.cfgDelaySec ? els.cfgDelaySec.value : 3.5),
+      tabStaggerSec: Number(els.cfgTabStaggerSec ? els.cfgTabStaggerSec.value : 1.5),
       pdpMode: els.cfgPdpMode ? els.cfgPdpMode.value : "smart",
       concurrency: Number(els.cfgConcurrency ? els.cfgConcurrency.value : 2),
       maxPdpPerPage: Number(els.cfgMaxPdpPerPage ? els.cfgMaxPdpPerPage.value : 20),
@@ -698,6 +709,7 @@
   [
     els.cfgMaxPages,
     els.cfgDelaySec,
+    els.cfgTabStaggerSec,
     els.cfgPdpMode,
     els.cfgConcurrency,
     els.cfgMaxPdpPerPage,
@@ -764,6 +776,24 @@
       } catch (err) {
         showBannerMessage(err.message || "Không thể chạy loạt SKU tự động.", true);
         if (currentState) renderAll(currentState);
+      }
+    });
+  }
+
+  if (els.resumeAutoBtn) {
+    els.resumeAutoBtn.addEventListener("click", async () => {
+      dismissedRunnerAt = null;
+      els.resumeAutoBtn.disabled = true;
+      try {
+        const res = await sendBg({
+          type: "RESUME_AUTO_RUNNER",
+          autoConfig: collectAutoConfigPatch(),
+        });
+        renderAll(res.state);
+      } catch (err) {
+        showBannerMessage(err.message || "Không thể tiếp tục phiên tự chạy.", true);
+      } finally {
+        els.resumeAutoBtn.disabled = false;
       }
     });
   }

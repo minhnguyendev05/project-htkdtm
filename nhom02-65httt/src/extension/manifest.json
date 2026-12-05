@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ERP Smart Pricing — Price Clipper",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "Thu thập giá thị trường thực tế trên Shopee, Lazada, TikTok Shop với chế độ tự cuộn, mở/đóng tab SP nền, sang trang và tự chạy loạt SKU về ERP Smart Pricing.",
   "permissions": [
     "storage",
