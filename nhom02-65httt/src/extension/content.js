@@ -11,12 +11,14 @@
   const sentFingerprints = new Map();
   let scanTimer = null;
   let scrollTimer = null;
+  let smoothScrollTimer = null;
+  let isSmoothScrolling = false;
   let domObserver = null;
   let extensionInvalidated = false;
   let lastScannedHref = window.location.href;
 
-  function showToast(addedCount, upgradedCount) {
-    if ((!addedCount && !upgradedCount) || !document.body) return;
+  function showCustomToast(msg) {
+    if (!msg || !document.body) return;
     let toast = document.getElementById("erp-clipper-toast");
     if (!toast) {
       toast = document.createElement("div");
@@ -40,16 +42,91 @@
       });
       document.body.appendChild(toast);
     }
-    const msg =
-      addedCount > 0
-        ? `ERP Clipper: +${addedCount} sản phẩm (${platform.toUpperCase()})`
-        : `ERP Clipper: cập nhật ${upgradedCount} sp (${platform.toUpperCase()})`;
     toast.textContent = msg;
     toast.style.opacity = "1";
     window.clearTimeout(toast._hideTimer);
     toast._hideTimer = window.setTimeout(() => {
       toast.style.opacity = "0";
     }, 2600);
+  }
+
+  function showToast(addedCount, upgradedCount) {
+    if (!addedCount && !upgradedCount) return;
+    const msg =
+      addedCount > 0
+        ? `ERP Clipper: +${addedCount} sản phẩm (${platform.toUpperCase()})`
+        : `ERP Clipper: cập nhật ${upgradedCount} sp (${platform.toUpperCase()})`;
+    showCustomToast(msg);
+  }
+
+  function stopSmoothScroll(reasonText) {
+    if (smoothScrollTimer) {
+      window.clearInterval(smoothScrollTimer);
+      smoothScrollTimer = null;
+    }
+    if (isSmoothScrolling) {
+      isSmoothScrolling = false;
+      runDomScan(false);
+      if (reasonText) showCustomToast(reasonText);
+    }
+  }
+
+  function startSmoothScroll() {
+    if (extensionInvalidated || !document.body) return;
+    stopSmoothScroll();
+    isSmoothScrolling = true;
+    showCustomToast("ERP Clipper: Đang cuộn trang hiện tại...");
+
+    let stepCount = 0;
+    let stagnantTicks = 0;
+    let lastScrollY = window.scrollY;
+    let lastHeight = document.documentElement.scrollHeight;
+
+    const abortOnUserInput = (ev) => {
+      if (
+        ev.type === "keydown" &&
+        !["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Escape"].includes(
+          ev.key
+        )
+      ) {
+        return;
+      }
+      window.removeEventListener("wheel", abortOnUserInput);
+      window.removeEventListener("touchstart", abortOnUserInput);
+      window.removeEventListener("keydown", abortOnUserInput);
+      stopSmoothScroll("ERP Clipper: Đã dừng cuộn theo thao tác người dùng");
+    };
+    window.addEventListener("wheel", abortOnUserInput, { passive: true, once: true });
+    window.addEventListener("touchstart", abortOnUserInput, { passive: true, once: true });
+    window.addEventListener("keydown", abortOnUserInput);
+
+    smoothScrollTimer = window.setInterval(() => {
+      if (!isSmoothScrolling || extensionInvalidated) {
+        stopSmoothScroll();
+        return;
+      }
+      stepCount += 1;
+      window.scrollBy({ top: 480, behavior: "smooth" });
+      if (stepCount % 2 === 0) runDomScan(false);
+
+      const curY = window.scrollY;
+      const curHeight = document.documentElement.scrollHeight;
+      const atBottom = curY + window.innerHeight >= curHeight - 20;
+      if (atBottom && Math.abs(curY - lastScrollY) < 4 && curHeight === lastHeight) {
+        stagnantTicks += 1;
+      } else {
+        stagnantTicks = 0;
+      }
+      lastScrollY = curY;
+      lastHeight = curHeight;
+
+      if (stagnantTicks >= 3 || stepCount >= 35) {
+        window.removeEventListener("wheel", abortOnUserInput);
+        window.removeEventListener("touchstart", abortOnUserInput);
+        window.removeEventListener("keydown", abortOnUserInput);
+        stopSmoothScroll("ERP Clipper: Đã cuộn xong trang này");
+      }
+    }, 420);
   }
 
   function itemFingerprint(item) {
@@ -634,6 +711,20 @@
       window.postMessage({ source: "ERP_CLIPPER_READY" }, window.location.origin);
       const count = runDomScan(true);
       sendResponse({ ok: true, count });
+      return true;
+    }
+    if (msg && msg.type === "SMOOTH_SCROLL_START") {
+      startSmoothScroll();
+      sendResponse({ ok: true, scrolling: true });
+      return true;
+    }
+    if (msg && msg.type === "SMOOTH_SCROLL_STOP") {
+      stopSmoothScroll("ERP Clipper: Đã dừng cuộn");
+      sendResponse({ ok: true, scrolling: false });
+      return true;
+    }
+    if (msg && msg.type === "GET_SCROLL_STATUS") {
+      sendResponse({ ok: true, scrolling: isSmoothScrolling });
       return true;
     }
     return false;

@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "ERP Smart Pricing — Price Clipper",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Thu thập giá thị trường thực tế chủ động khi người dùng duyệt Shopee, Lazada, TikTok Shop và đồng bộ về hệ thống ERP Smart Pricing.",
   "permissions": [
     "storage",
-    "activeTab"
+    "activeTab",
+    "tabs"
   ],
   "host_permissions": [
     "http://localhost:8000/*",

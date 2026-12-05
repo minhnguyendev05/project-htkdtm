@@ -385,7 +385,7 @@ export function PricingRunPage() {
                 <div>
                   <p className="font-medium text-ink">
                     {result.results.length > 0
-                      ? `Đã tạo ${result.results.length} đề xuất (DEMO)`
+                      ? `Đã tạo ${result.results.length} đề xuất`
                       : 'Không tạo được giá an toàn cho SKU nào'}
                   </p>
                   <p className="text-xs text-muted">

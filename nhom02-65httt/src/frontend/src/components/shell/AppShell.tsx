@@ -25,7 +25,7 @@ export function AppShell() {
   }, [mobileOpen]);
 
   return (
-    <div className="flex h-full">
+    <div className="flex h-full overflow-x-hidden">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-[var(--radius-control)] focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-white"
@@ -50,8 +50,8 @@ export function AppShell() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onOpenMobile={() => setMobileOpen(true)} />
-        <main id="main-content" className="flex-1 overflow-y-auto p-4 lg:p-6">
-          <div className="mx-auto w-full max-w-[1240px]">
+        <main id="main-content" className="flex-1 overflow-y-auto overflow-x-hidden p-4 lg:p-6">
+          <div className="mx-auto w-full max-w-[1380px]">
             <Outlet />
           </div>
         </main>

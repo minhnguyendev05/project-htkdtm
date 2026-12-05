@@ -150,6 +150,7 @@ export function BiCompetitorsPage() {
             rowKey={(o) => o.id}
             caption="Quan sát giá cũ"
             emptyMessage="Tất cả quan sát đều còn mới."
+            compact
           />
         </Card>
       </div>
@@ -162,8 +163,8 @@ export function BiCompetitorsPage() {
       <SupersetEmbed
         className="mt-6"
         slug="erp-competitors"
-        title="Apache Superset · 2. Competitor & Price History"
-        subtitle="Biểu đồ trực quan trực tiếp từ view `vw_bi_competitor_price_history`"
+        title="Apache Superset · 2. Giá đối thủ & Lịch sử giá"
+        subtitle="Biểu đồ tương tác trực tiếp từ PostgreSQL Star Schema (vw_bi_competitor_price_history)"
         height={760}
       />
     </>

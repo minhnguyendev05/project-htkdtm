@@ -54,10 +54,76 @@ def _ensure_dataset(db_session, database, table_name: str):  # type: ignore[no-u
     return dataset
 
 
+def _build_query_context(
+    dataset,
+    *,
+    viz_type: str,
+    params: dict,
+) -> dict:  # type: ignore[no-untyped-def]
+    """Build saved `query_context` so Superset guest tokens pass strict payload validation."""
+    datasource_ref = {"id": dataset.id, "type": "table"}
+    if viz_type == "big_number_total":
+        query = {
+            "columns": [],
+            "metrics": [params["metric"]],
+            "orderby": [],
+        }
+    elif viz_type == "table":
+        cols = list(params.get("all_columns") or [])
+        query = {
+            "columns": cols,
+            "metrics": [],
+            "orderby": [[c, True] for c in cols] + [[c, False] for c in cols],
+            "row_limit": int(params.get("row_limit") or 100),
+        }
+    else:
+        metrics = list(params.get("metrics") or [])
+        x_axis = params.get("x_axis")
+        groupby = list(params.get("groupby") or [])
+        cols: list = list(groupby)
+        if x_axis:
+            cols.append(x_axis)
+            cols.append(
+                {
+                    "columnType": "BASE_AXIS",
+                    "sqlExpression": x_axis,
+                    "label": x_axis,
+                    "expressionType": "SQL",
+                }
+            )
+            if x_axis in ("order_date", "recorded_date", "created_at", "observed_at"):
+                for grain in ("P1D", "P1W", "P1M"):
+                    cols.append(
+                        {
+                            "timeGrain": grain,
+                            "columnType": "BASE_AXIS",
+                            "sqlExpression": x_axis,
+                            "label": x_axis,
+                            "expressionType": "SQL",
+                        }
+                    )
+        query = {
+            "columns": cols,
+            "metrics": metrics,
+            "orderby": [[m, False] for m in metrics] + [[m, True] for m in metrics],
+            "row_limit": int(params.get("row_limit") or 10000),
+        }
+
+    return {
+        "datasource": datasource_ref,
+        "force": False,
+        "queries": [query],
+        "form_data": params,
+        "result_format": "json",
+        "result_type": "full",
+    }
+
+
 def _upsert_slice(
     db_session,
     *,
     title: str,
+    legacy_title: str | None = None,
     viz_type: str,
     dataset,
     params: dict,
@@ -70,19 +136,27 @@ def _upsert_slice(
         **params,
     }
     chart = db_session.query(Slice).filter_by(slice_name=title).one_or_none()
+    if chart is None and legacy_title:
+        chart = db_session.query(Slice).filter_by(slice_name=legacy_title).one_or_none()
     if chart is None:
         chart = Slice(
             slice_name=title,
             viz_type=viz_type,
             datasource_type="table",
             datasource_id=dataset.id,
-            params=json.dumps(merged_params),
+            params=json.dumps(merged_params, ensure_ascii=False),
         )
         db_session.add(chart)
+        db_session.flush()
     else:
+        chart.slice_name = title
         chart.viz_type = viz_type
         chart.datasource_id = dataset.id
-        chart.params = json.dumps(merged_params)
+
+    final_params = {**merged_params, "slice_id": chart.id}
+    chart.params = json.dumps(final_params, ensure_ascii=False)
+    qc = _build_query_context(dataset, viz_type=viz_type, params=final_params)
+    chart.query_context = json.dumps(qc, ensure_ascii=False)
     db_session.commit()
     return chart
 
@@ -217,7 +291,8 @@ def main() -> int:
         d1_charts = [
             _upsert_slice(
                 db.session,
-                title="Tong doanh thu (VND)",
+                title="Tổng doanh thu (VNĐ)",
+                legacy_title="Tong doanh thu (VND)",
                 viz_type="big_number_total",
                 dataset=sales_ds,
                 params={
@@ -227,11 +302,13 @@ def main() -> int:
                         "aggregate": "SUM",
                         "label": "Doanh thu",
                     },
+                    "y_axis_format": ",.0f",
                 },
             ),
             _upsert_slice(
                 db.session,
-                title="Tong loi nhuan rong (VND)",
+                title="Tổng lợi nhuận ròng (VNĐ)",
+                legacy_title="Tong loi nhuan rong (VND)",
                 viz_type="big_number_total",
                 dataset=sales_ds,
                 params={
@@ -239,17 +316,20 @@ def main() -> int:
                         "expressionType": "SIMPLE",
                         "column": {"column_name": "net_profit"},
                         "aggregate": "SUM",
-                        "label": "Loi nhuan rong",
+                        "label": "Lợi nhuận ròng",
                     },
+                    "y_axis_format": ",.0f",
                 },
             ),
             _upsert_slice(
                 db.session,
-                title="Xu huong doanh thu & loi nhuan theo ngay",
+                title="Xu hướng doanh thu & lợi nhuận theo ngày",
+                legacy_title="Xu huong doanh thu & loi nhuan theo ngay",
                 viz_type="echarts_timeseries_line",
                 dataset=sales_ds,
                 params={
                     "x_axis": "order_date",
+                    "time_grain_sqla": "P1D",
                     "metrics": [
                         {
                             "expressionType": "SIMPLE",
@@ -261,14 +341,15 @@ def main() -> int:
                             "expressionType": "SIMPLE",
                             "column": {"column_name": "net_profit"},
                             "aggregate": "SUM",
-                            "label": "Loi nhuan rong",
+                            "label": "Lợi nhuận ròng",
                         },
                     ],
                 },
             ),
             _upsert_slice(
                 db.session,
-                title="Loi nhuan theo kenh ban & danh muc",
+                title="Lợi nhuận theo kênh bán & danh mục",
+                legacy_title="Loi nhuan theo kenh ban & danh muc",
                 viz_type="echarts_timeseries_bar",
                 dataset=sales_ds,
                 params={
@@ -279,7 +360,7 @@ def main() -> int:
                             "expressionType": "SIMPLE",
                             "column": {"column_name": "net_profit"},
                             "aggregate": "SUM",
-                            "label": "Loi nhuan rong",
+                            "label": "Lợi nhuận ròng",
                         }
                     ],
                 },
@@ -287,7 +368,7 @@ def main() -> int:
         ]
         _upsert_dashboard(
             db.session,
-            title="1. Profitability & Margin Overview",
+            title="1. Tổng quan Lợi nhuận & Biên",
             slug="erp-profitability",
             charts=d1_charts,
         )
@@ -295,7 +376,8 @@ def main() -> int:
         d2_charts = [
             _upsert_slice(
                 db.session,
-                title="So listing doi thu theo san",
+                title="Số tin đăng đối thủ theo sàn",
+                legacy_title="So listing doi thu theo san",
                 viz_type="echarts_timeseries_bar",
                 dataset=comp_ds,
                 params={
@@ -305,25 +387,28 @@ def main() -> int:
             ),
             _upsert_slice(
                 db.session,
-                title="Bien dong gia doi thu theo ngay",
+                title="Biến động giá đối thủ theo ngày",
+                legacy_title="Bien dong gia doi thu theo ngay",
                 viz_type="echarts_timeseries_line",
                 dataset=comp_ds,
                 params={
                     "x_axis": "recorded_date",
+                    "time_grain_sqla": "P1D",
                     "groupby": ["marketplace_code"],
                     "metrics": [
                         {
                             "expressionType": "SIMPLE",
                             "column": {"column_name": "price"},
                             "aggregate": "AVG",
-                            "label": "Gia trung binh",
+                            "label": "Giá trung bình",
                         }
                     ],
                 },
             ),
             _upsert_slice(
                 db.session,
-                title="Bang chi tiet gia doi thu & canh bao sale ao",
+                title="Bảng chi tiết giá đối thủ & cảnh báo sale ảo",
+                legacy_title="Bang chi tiet gia doi thu & canh bao sale ao",
                 viz_type="table",
                 dataset=comp_ds,
                 params={
@@ -344,7 +429,7 @@ def main() -> int:
         ]
         _upsert_dashboard(
             db.session,
-            title="2. Competitor & Price History",
+            title="2. Giá đối thủ & Lịch sử giá",
             slug="erp-competitors",
             charts=d2_charts,
         )
@@ -352,7 +437,8 @@ def main() -> int:
         d3_charts = [
             _upsert_slice(
                 db.session,
-                title="De xuat gia theo chien luoc & trang thai",
+                title="Đề xuất giá theo chiến lược & trạng thái",
+                legacy_title="De xuat gia theo chien luoc & trang thai",
                 viz_type="echarts_timeseries_bar",
                 dataset=strat_ds,
                 params={
@@ -363,7 +449,8 @@ def main() -> int:
             ),
             _upsert_slice(
                 db.session,
-                title="Bang hieu qua de xuat, duyet va dong bo",
+                title="Bảng hiệu quả đề xuất, duyệt và đồng bộ",
+                legacy_title="Bang hieu qua de xuat, duyet va dong bo",
                 viz_type="table",
                 dataset=strat_ds,
                 params={
@@ -386,7 +473,7 @@ def main() -> int:
         ]
         _upsert_dashboard(
             db.session,
-            title="3. Pricing Strategy Performance",
+            title="3. Hiệu quả chiến lược định giá",
             slug="erp-pricing-strategy",
             charts=d3_charts,
         )

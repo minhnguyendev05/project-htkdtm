@@ -12,9 +12,19 @@ const DEFAULT_STATE = {
   capturedMap: {},
   syncedKeys: {},
   visitedSkus: {},
+  capturedPdpTabs: {},
   autoSync: true,
   lastSyncSummary: null,
 };
+
+function isPdpUrl(urlStr) {
+  const s = String(urlStr || "");
+  if (!s.startsWith("https://")) return false;
+  if (/shopee\.vn\/.*(?:-i\.\d+\.\d+|product\/\d+\/\d+)/i.test(s)) return true;
+  if (/lazada\.vn\/products\/.*-i\d+.*\.html/i.test(s)) return true;
+  if (/tiktok\.com\/(?:view\/)?product\/\d{8,}/i.test(s)) return true;
+  return false;
+}
 
 let autoSyncTimer = null;
 let storageQueue = Promise.resolve();
@@ -477,7 +487,65 @@ chrome.runtime.onStartup.addListener(() => {
   updateBadge().catch(() => {});
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+if (chrome.tabs && chrome.tabs.onRemoved) {
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    enqueueMutation(async () => {
+      const state = await getState();
+      const map = state.capturedPdpTabs || {};
+      const key = String(tabId);
+      if (!Object.prototype.hasOwnProperty.call(map, key)) return;
+      const next = { ...map };
+      delete next[key];
+      await saveState({ capturedPdpTabs: next });
+    }).catch(() => {});
+  });
+}
+
+async function markPdpTabCaptured(tabId, url) {
+  await enqueueMutation(async () => {
+    const state = await getState();
+    const next = {
+      ...(state.capturedPdpTabs || {}),
+      [String(tabId)]: {
+        tabId,
+        url,
+        capturedAt: new Date().toISOString(),
+      },
+    };
+    await saveState({ capturedPdpTabs: next });
+  });
+}
+
+async function closeCapturedPdpTabs() {
+  const activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  const activeId = activeTabs && activeTabs[0] ? activeTabs[0].id : null;
+  const allTabs = await chrome.tabs.query({});
+  const state = await getState();
+  const capturedTabs = { ...(state.capturedPdpTabs || {}) };
+
+  const openById = new Map(allTabs.map((t) => [String(t.id), t]));
+  const idsToClose = [];
+
+  for (const key of Object.keys(capturedTabs)) {
+    const tab = openById.get(key);
+    if (!tab) {
+      delete capturedTabs[key];
+      continue;
+    }
+    if (tab.id !== activeId && isPdpUrl(tab.url || "")) {
+      idsToClose.push(tab.id);
+      delete capturedTabs[key];
+    }
+  }
+
+  if (idsToClose.length > 0) {
+    await chrome.tabs.remove(idsToClose);
+  }
+  await enqueueMutation(() => saveState({ capturedPdpTabs: capturedTabs }));
+  return idsToClose.length;
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
       if (!msg || !msg.type) {
@@ -520,8 +588,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
         case "ITEMS_CAPTURED": {
-          const result = await ingestCapturedItems(msg.items || []);
+          const incoming = Array.isArray(msg.items) ? msg.items : [];
+          const result = await ingestCapturedItems(incoming);
+          const tab = sender && sender.tab;
+          if (tab && tab.id && isPdpUrl(tab.url || "") && incoming.length > 0) {
+            await markPdpTabCaptured(tab.id, tab.url);
+          }
           sendResponse({ ok: true, ...result });
+          return;
+        }
+        case "CLOSE_CAPTURED_PDP_TABS": {
+          const closedCount = await closeCapturedPdpTabs();
+          sendResponse({ ok: true, closedCount, state: await getState() });
           return;
         }
         case "SYNC_NOW": {
@@ -549,7 +627,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         case "CLEAR_CAPTURED": {
           clearTimeout(autoSyncTimer);
           await enqueueMutation(() =>
-            saveState({ capturedMap: {}, syncedKeys: {}, lastSyncSummary: null })
+            saveState({
+              capturedMap: {},
+              syncedKeys: {},
+              capturedPdpTabs: {},
+              lastSyncSummary: null,
+            })
           );
           sendResponse({ ok: true, state: await getState() });
           return;

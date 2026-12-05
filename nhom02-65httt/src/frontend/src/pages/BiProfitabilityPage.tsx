@@ -257,6 +257,7 @@ export function BiProfitabilityPage() {
             rows={ranked.slice(0, 6)}
             rowKey={(p) => p.id}
             caption="SKU theo biên lợi nhuận"
+            compact
           />
         </Card>
       </div>
@@ -264,8 +265,8 @@ export function BiProfitabilityPage() {
       <SupersetEmbed
         className="mt-6"
         slug="erp-profitability"
-        title="Apache Superset · 1. Profitability & Margin Overview"
-        subtitle="Biểu đồ trực quan trực tiếp từ view `vw_bi_sales_profitability`"
+        title="Apache Superset · 1. Tổng quan Lợi nhuận & Biên"
+        subtitle="Biểu đồ tương tác trực tiếp từ PostgreSQL Star Schema (vw_bi_sales_profitability)"
         height={760}
       />
     </>

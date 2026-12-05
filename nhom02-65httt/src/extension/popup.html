@@ -9,7 +9,7 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-title">ERP Price Clipper <span class="ver">v1.2.0</span></div>
+      <div class="brand-title">ERP Price Clipper <span class="ver">v1.3.0</span></div>
       <div class="brand-sub" id="authStatusText">Chưa kết nối ERP</div>
     </div>
     <div class="topbar-actions">
@@ -92,6 +92,10 @@
         <button id="syncNowBtn" class="btn btn-primary">Đẩy vào ERP</button>
         <button id="exportJsonBtn" class="btn btn-secondary">Xuất JSON</button>
         <button id="clearBtn" class="btn btn-danger">Xóa</button>
+      </div>
+      <div class="row action-row">
+        <button id="smoothScrollBtn" class="btn btn-secondary" title="Cuộn mượt trang hiện tại để load đủ 60 sản phẩm (chạm chuột/phím là dừng ngay)">Cuộn trang này</button>
+        <button id="closePdpTabsBtn" class="btn btn-secondary" title="Đóng các tab sản phẩm đã mở nền và đã bắt xong dữ liệu (trừ tab hiện tại)">Đóng tab SP xong (0)</button>
       </div>
       <div class="filter-pills">
         <button class="pill active" data-platform="">Tất cả (<span id="countAll">0</span>)</button>

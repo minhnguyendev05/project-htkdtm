@@ -188,7 +188,7 @@ export function SupersetEmbed({
       ) : null}
 
       <CardBody className="p-0">
-        <div className="relative w-full overflow-hidden rounded-b-[var(--radius-card)] bg-surface-subtle">
+        <div className="relative isolate w-full overflow-hidden rounded-b-[var(--radius-card)] bg-surface-subtle">
           {loading ? (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-surface/90 text-xs text-muted">
               <Loader2 className="size-5 animate-spin text-primary" aria-hidden="true" />

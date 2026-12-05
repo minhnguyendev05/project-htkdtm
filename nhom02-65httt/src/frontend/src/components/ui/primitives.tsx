@@ -191,13 +191,15 @@ export function PageHeader({
 }) {
   return (
     <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-      <div>
+      <div className="min-w-0 flex-1">
         <h1 className="text-xl font-semibold tracking-tight text-ink">{title}</h1>
         {description ? (
           <p className="mt-1 max-w-2xl text-sm text-muted">{description}</p>
         ) : null}
       </div>
-      {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+      {actions ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
+      ) : null}
     </div>
   );
 }
@@ -278,18 +280,27 @@ export function KpiCard({
   tone?: Tone;
   icon?: ReactNode;
 }) {
-  const toneText: Record<Tone, string> = {
-    success: 'text-success',
-    warning: 'text-warning',
-    danger: 'text-danger',
-    neutral: 'text-muted',
-    info: 'text-primary',
+  const toneBadge: Record<Tone, string> = {
+    success: 'bg-success/10 text-success',
+    warning: 'bg-warning/10 text-warning',
+    danger: 'bg-danger/10 text-danger',
+    neutral: 'bg-surface-subtle text-muted',
+    info: 'bg-primary/10 text-primary',
   };
   return (
-    <Card className="p-5">
+    <Card className="p-5 transition-colors hover:border-primary/25">
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs font-medium text-muted">{label}</p>
-        {icon ? <span className={toneText[tone]}>{icon}</span> : null}
+        {icon ? (
+          <span
+            className={cn(
+              'flex size-8 shrink-0 items-center justify-center rounded-lg',
+              toneBadge[tone],
+            )}
+          >
+            {icon}
+          </span>
+        ) : null}
       </div>
       <p className="tnum mt-2 text-2xl font-semibold tracking-tight text-ink">{value}</p>
       {hint ? <div className="mt-1 text-xs text-muted">{hint}</div> : null}

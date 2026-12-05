@@ -281,7 +281,7 @@ export function RecommendationDetailPage() {
                   onClick={() =>
                     run(
                       () => updateRecommendationStatus(data.id, 'PENDING_APPROVAL'),
-                      'Đã gửi duyệt (DEMO). Người có quyền duyệt sẽ nhận được đề xuất này.',
+                      'Đã gửi duyệt. Người có quyền duyệt sẽ nhận được đề xuất này.',
                     )
                   }
                 >
@@ -382,8 +382,8 @@ export function RecommendationDetailPage() {
                       reason || undefined,
                     ),
                   dialog === 'reject'
-                    ? 'Đã từ chối đề xuất (DEMO).'
-                    : 'Đã duyệt đề xuất (DEMO). Bước tiếp theo: mô phỏng thực thi.',
+                    ? 'Đã từ chối đề xuất.'
+                    : 'Đã duyệt đề xuất. Bước tiếp theo: mô phỏng đồng bộ giá.',
                 )
               }
             >

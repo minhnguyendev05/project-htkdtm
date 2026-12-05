@@ -1,4 +1,4 @@
-/* Popup UI controller for ERP Smart Pricing Price Clipper v1.2. */
+/* Popup UI controller for ERP Smart Pricing Price Clipper v1.3. */
 (function () {
   "use strict";
 
@@ -8,6 +8,7 @@
   let matchedOnly = false;
   let liveRefreshTimer = null;
   let clearConfirmTimer = null;
+  let tabIsScrolling = false;
 
   const els = {
     authStatusText: document.getElementById("authStatusText"),
@@ -40,6 +41,8 @@
     syncNowBtn: document.getElementById("syncNowBtn"),
     exportJsonBtn: document.getElementById("exportJsonBtn"),
     clearBtn: document.getElementById("clearBtn"),
+    smoothScrollBtn: document.getElementById("smoothScrollBtn"),
+    closePdpTabsBtn: document.getElementById("closePdpTabsBtn"),
     capturedList: document.getElementById("capturedList"),
   };
 
@@ -110,6 +113,14 @@
     els.exportJsonBtn.disabled = keys.length === 0;
     els.clearBtn.disabled = keys.length === 0;
     els.reloadSkusBtn.disabled = !state.token;
+    const pdpTabCount = Object.keys(state.capturedPdpTabs || {}).length;
+    if (els.closePdpTabsBtn) {
+      els.closePdpTabsBtn.disabled = pdpTabCount === 0;
+      els.closePdpTabsBtn.textContent = `Đóng tab SP xong (${pdpTabCount})`;
+    }
+    if (els.smoothScrollBtn) {
+      els.smoothScrollBtn.textContent = tabIsScrolling ? "Dừng cuộn" : "Cuộn trang này";
+    }
 
     const sum = state.lastSyncSummary;
     if (sum && (sum.error || sum.syncedCount > 0)) {
@@ -334,7 +345,17 @@
 
   async function refresh() {
     const res = await sendBg({ type: "GET_STATE" });
-    renderAll(res.state);
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const tab = tabs && tabs[0];
+      if (tab && tab.id) {
+        chrome.tabs.sendMessage(tab.id, { type: "GET_SCROLL_STATUS" }, (stResp) => {
+          tabIsScrolling = Boolean(!chrome.runtime.lastError && stResp && stResp.scrolling);
+          renderAll(res.state);
+        });
+      } else {
+        renderAll(res.state);
+      }
+    });
   }
 
   function scheduleLiveRefresh() {
@@ -520,6 +541,54 @@
     const res = await sendBg({ type: "CLEAR_CAPTURED" });
     renderAll(res.state);
   });
+
+  if (els.smoothScrollBtn) {
+    els.smoothScrollBtn.addEventListener("click", () => {
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        const tab = tabs && tabs[0];
+        if (!tab || !tab.id) {
+          showBannerMessage("Không tìm thấy tab đang mở.", true);
+          return;
+        }
+        const msgType = tabIsScrolling ? "SMOOTH_SCROLL_STOP" : "SMOOTH_SCROLL_START";
+        chrome.tabs.sendMessage(tab.id, { type: msgType }, (resp) => {
+          if (chrome.runtime.lastError) {
+            showBannerMessage(
+              "Chỉ cuộn tự động được trên tab Shopee/Lazada/TikTok Shop đang mở (hãy F5 nếu vừa nạp lại Extension).",
+              true
+            );
+            return;
+          }
+          tabIsScrolling = Boolean(resp && resp.scrolling);
+          els.smoothScrollBtn.textContent = tabIsScrolling ? "Dừng cuộn" : "Cuộn trang này";
+          showBannerMessage(
+            tabIsScrolling
+              ? "Đang cuộn mượt trang hiện tại — chạm chuột/phím là dừng ngay."
+              : "Đã dừng cuộn trang hiện tại.",
+            false
+          );
+        });
+      });
+    });
+  }
+
+  if (els.closePdpTabsBtn) {
+    els.closePdpTabsBtn.addEventListener("click", async () => {
+      els.closePdpTabsBtn.disabled = true;
+      try {
+        const res = await sendBg({ type: "CLOSE_CAPTURED_PDP_TABS" });
+        renderAll(res.state);
+        showBannerMessage(
+          res.closedCount > 0
+            ? `Đã đóng ${res.closedCount} tab sản phẩm đã bắt xong dữ liệu.`
+            : "Không có tab sản phẩm nền nào đang mở để đóng.",
+          false
+        );
+      } catch (err) {
+        showBannerMessage(err.message || "Lỗi đóng tab sản phẩm.", true);
+      }
+    });
+  }
 
   refresh().catch(() => {});
 })();

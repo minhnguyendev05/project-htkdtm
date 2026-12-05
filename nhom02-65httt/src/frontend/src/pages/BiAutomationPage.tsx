@@ -181,6 +181,7 @@ export function BiAutomationPage() {
             rowKey={(e) => e.id}
             caption="Execution thất bại"
             emptyMessage="Không có execution thất bại."
+            compact
           />
         </Card>
       </div>
@@ -192,8 +193,8 @@ export function BiAutomationPage() {
       <SupersetEmbed
         className="mt-6"
         slug="erp-pricing-strategy"
-        title="Apache Superset · 3. Pricing Strategy Performance"
-        subtitle="Biểu đồ trực quan trực tiếp từ view `vw_bi_pricing_strategy_performance`"
+        title="Apache Superset · 3. Hiệu quả chiến lược định giá"
+        subtitle="Biểu đồ tương tác trực tiếp từ PostgreSQL Star Schema (vw_bi_pricing_strategy_performance)"
         height={760}
       />
     </>

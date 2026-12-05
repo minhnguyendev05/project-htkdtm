@@ -195,7 +195,7 @@ export function PricingJobsPage() {
       <Card className="mt-4">
         <CardHeader
           title="Lịch chạy tự động"
-          subtitle="Cấu hình phía backend (Celery) · DEMO"
+          subtitle="Cấu hình lịch chạy phía backend (Celery Beat)"
         />
         <DataTable
           columns={scheduleColumns}

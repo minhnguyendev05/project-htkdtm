@@ -213,8 +213,7 @@ export function CostsPage() {
       </Card>
 
       <CardBody className="mt-3 rounded-[var(--radius-card)] border border-border bg-surface-subtle text-xs text-muted">
-        Chi phí trong bảng là dữ liệu DEMO phân bổ theo cấu hình. Lịch sử báo giá theo nhà cung
-        cấp và ngày hiệu lực sẽ do backend trả về khi nối API thật.
+        Chi phí phân bổ theo cấu hình danh mục và nhà cung cấp từ PostgreSQL.
       </CardBody>
     </>
   );
