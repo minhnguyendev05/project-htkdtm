@@ -1,4 +1,4 @@
-/* Popup UI controller for ERP Smart Pricing Price Clipper v1.4.3. */
+/* Popup UI controller for ERP Smart Pricing Price Clipper v1.4.4. */
 (function () {
   "use strict";
 
@@ -27,6 +27,7 @@
     syncBanner: document.getElementById("syncBanner"),
     autoRunnerBar: document.getElementById("autoRunnerBar"),
     autoRunnerText: document.getElementById("autoRunnerText"),
+    pauseAutoBtn: document.getElementById("pauseAutoBtn"),
     resumeAutoBtn: document.getElementById("resumeAutoBtn"),
     stopAutoBtn: document.getElementById("stopAutoBtn"),
     dismissAutoBtn: document.getElementById("dismissAutoBtn"),
@@ -385,7 +386,7 @@
     const canResume =
       !isRunning &&
       Boolean(state.resumeContext && state.resumeContext.mode) &&
-      (runner.phase === "paused_challenge" || runner.phase === "stopped");
+      (runner.phase === "paused" || runner.phase === "paused_challenge");
 
     if (els.startAutoTabBtn) els.startAutoTabBtn.disabled = isRunning;
     if (els.startSkuBatchBtn) {
@@ -399,15 +400,25 @@
       return;
     }
 
-    els.autoRunnerBar.classList.remove("hidden", "running", "done", "error", "stopped");
+    els.autoRunnerBar.classList.remove("hidden", "running", "done", "error", "stopped", "paused");
     if (isRunning) {
       els.autoRunnerBar.classList.add("running");
+      if (els.pauseAutoBtn) els.pauseAutoBtn.classList.remove("hidden");
       if (els.resumeAutoBtn) els.resumeAutoBtn.classList.add("hidden");
+      els.stopAutoBtn.textContent = "Dừng";
       els.stopAutoBtn.classList.remove("hidden");
       els.dismissAutoBtn.classList.add("hidden");
+    } else if (canResume) {
+      if (els.pauseAutoBtn) els.pauseAutoBtn.classList.add("hidden");
+      if (els.resumeAutoBtn) els.resumeAutoBtn.classList.remove("hidden");
+      els.stopAutoBtn.textContent = "Hủy";
+      els.stopAutoBtn.classList.remove("hidden");
+      els.dismissAutoBtn.classList.add("hidden");
+      els.autoRunnerBar.classList.add(runner.phase === "paused_challenge" ? "error" : "paused");
     } else {
+      if (els.pauseAutoBtn) els.pauseAutoBtn.classList.add("hidden");
+      if (els.resumeAutoBtn) els.resumeAutoBtn.classList.add("hidden");
       els.stopAutoBtn.classList.add("hidden");
-      if (els.resumeAutoBtn) els.resumeAutoBtn.classList.toggle("hidden", !canResume);
       els.dismissAutoBtn.classList.remove("hidden");
       if (runner.phase === "paused_challenge" || runner.phase === "error" || runner.error) {
         els.autoRunnerBar.classList.add("error");
@@ -776,6 +787,20 @@
       } catch (err) {
         showBannerMessage(err.message || "Không thể chạy loạt SKU tự động.", true);
         if (currentState) renderAll(currentState);
+      }
+    });
+  }
+
+  if (els.pauseAutoBtn) {
+    els.pauseAutoBtn.addEventListener("click", async () => {
+      els.pauseAutoBtn.disabled = true;
+      try {
+        const res = await sendBg({ type: "PAUSE_AUTO_RUNNER" });
+        renderAll(res.state);
+      } catch (err) {
+        showBannerMessage(err.message || "Không thể tạm dừng.", true);
+      } finally {
+        els.pauseAutoBtn.disabled = false;
       }
     });
   }

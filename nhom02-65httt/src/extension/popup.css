@@ -181,6 +181,16 @@ select {
   background: #1d4ed8;
 }
 
+.btn-warning {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fcd34d;
+}
+
+.btn-warning:hover:not(:disabled) {
+  background: #fde68a;
+}
+
 .full-width {
   width: 100%;
 }
@@ -275,6 +285,12 @@ select {
 .auto-bar.stopped {
   background: #fffbeb;
   border-color: #fde68a;
+  color: #92400e;
+}
+
+.auto-bar.paused {
+  background: #fffbeb;
+  border-color: #f59e0b;
   color: #92400e;
 }
 
