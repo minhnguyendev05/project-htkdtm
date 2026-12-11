@@ -1,4 +1,4 @@
-/* Popup UI controller for ERP Smart Pricing Price Clipper v1.4.4. */
+/* Popup UI controller for ERP Smart Pricing Price Clipper v1.5.0. */
 (function () {
   "use strict";
 
@@ -221,15 +221,24 @@
     }
 
     const visitedMap = state.visitedSkus || {};
+    const selectedPlat = els.nextPlatformSelect ? els.nextPlatformSelect.value : "shopee";
+    const isRunnerBusy = Boolean(state.autoRunner && state.autoRunner.running);
     els.skuList.innerHTML = list
       .map((sku) => {
         const visited = new Set(visitedMap[sku.skuCode] || []);
         const kw = H.buildSmartKeyword(sku);
+        const unmarkBtnHtml = visited.has(selectedPlat)
+          ? `<button class="mini-btn mini-unmark" data-unmark-from="${escapeHtml(sku.skuCode)}" title="Bỏ dấu ✓ trên ${escapeHtml(selectedPlat.toUpperCase())} từ SKU này trở xuống">↺</button>`
+          : "";
         return `
           <div class="item-card" data-sku="${escapeHtml(sku.skuCode)}">
             <div class="item-head">
               <span class="sku-code">${escapeHtml(sku.skuCode)}</span>
-              <span>${escapeHtml(sku.categoryName || "")}</span>
+              <div class="sku-head-right">
+                <span class="sku-cat">${escapeHtml(sku.categoryName || "")}</span>
+                ${unmarkBtnHtml}
+                <button class="mini-btn mini-run" data-run-from="${escapeHtml(sku.skuCode)}" ${isRunnerBusy ? "disabled" : ""} title="Chạy tự động từ SKU này trở xuống trên ${escapeHtml(selectedPlat.toUpperCase())}">▶ Từ đây</button>
+              </div>
             </div>
             <div class="item-title">${escapeHtml(sku.name)}</div>
             <div class="item-meta">
@@ -259,6 +268,52 @@
         const plat = btn.getAttribute("data-plat");
         const sku = (state.erpSkus || []).find((s) => s.skuCode === skuCode);
         if (sku && plat) await openSkuSearch(sku, plat);
+      });
+    });
+
+    els.skuList.querySelectorAll("[data-run-from]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!currentState) return;
+        const fromCode = btn.getAttribute("data-run-from");
+        const plat = els.nextPlatformSelect ? els.nextPlatformSelect.value : "shopee";
+        const filtered = getFilteredSkus(currentState);
+        const startIdx = filtered.findIndex((s) => s.skuCode === fromCode);
+        if (startIdx < 0) return;
+        const countLimit = Number(els.batchSkuCountSelect ? els.batchSkuCountSelect.value : 5);
+        const picked =
+          countLimit > 0 ? filtered.slice(startIdx, startIdx + countLimit) : filtered.slice(startIdx);
+        if (picked.length === 0) return;
+        const codes = picked.map((s) => s.skuCode);
+        dismissedRunnerAt = null;
+        btn.disabled = true;
+        try {
+          await sendBg({ type: "UNMARK_VISITED", skuCodes: codes, platform: plat });
+          const res = await sendBg({
+            type: "START_AUTO_SKU_BATCH",
+            platform: plat,
+            skuCodes: codes,
+            autoConfig: collectAutoConfigPatch(),
+          });
+          renderAll(res.state);
+        } catch (err) {
+          showBannerMessage(err.message || "Không thể chạy từ SKU này.", true);
+          if (currentState) renderAll(currentState);
+        }
+      });
+    });
+
+    els.skuList.querySelectorAll("[data-unmark-from]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!currentState) return;
+        const fromCode = btn.getAttribute("data-unmark-from");
+        const plat = els.nextPlatformSelect ? els.nextPlatformSelect.value : "shopee";
+        const filtered = getFilteredSkus(currentState);
+        const startIdx = filtered.findIndex((s) => s.skuCode === fromCode);
+        if (startIdx < 0) return;
+        const codes = filtered.slice(startIdx).map((s) => s.skuCode);
+        const res = await sendBg({ type: "UNMARK_VISITED", skuCodes: codes, platform: plat });
+        renderAll(res.state);
+        showBannerMessage(`Đã bỏ dấu ✓ từ ${fromCode} trở xuống (${codes.length} mã).`, false);
       });
     });
   }
@@ -565,6 +620,11 @@
   els.skuSearchInput.addEventListener("input", () => {
     if (currentState) renderSkuList(currentState);
   });
+  if (els.nextPlatformSelect) {
+    els.nextPlatformSelect.addEventListener("change", () => {
+      if (currentState) renderSkuList(currentState);
+    });
+  }
 
   els.openNextSkuBtn.addEventListener("click", async () => {
     if (!currentState) return;

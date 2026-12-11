@@ -548,10 +548,11 @@
       } catch (_) {}
 
       const stepDelayMs = Number(options.stepDelayMs) > 0 ? Number(options.stepDelayMs) : 360;
-      const settleMs = Number(options.settleMs) >= 0 ? Number(options.settleMs) : 650;
+      const settleMs = Number(options.settleMs) >= 0 ? Number(options.settleMs) : 700;
       const maxSteps = Number(options.maxSteps) > 0 ? Number(options.maxSteps) : 36;
       let stepCount = 0;
       let stagnantTicks = 0;
+      let targetY = 0;
       let lastScrollY = window.scrollY;
       let lastHeight = document.documentElement ? document.documentElement.scrollHeight : 0;
 
@@ -600,7 +601,7 @@
             });
             return;
           }
-          runDomScan(false);
+          runDomScan(true);
           const links = collectVisiblePageLinks();
           const pag = findPaginationState();
           showCustomToast(`ERP Clipper: Đã cuộn xong (${links.length} SP)`);
@@ -628,12 +629,22 @@
           return;
         }
         stepCount += 1;
-        window.scrollBy({ top: 480, behavior: "smooth" });
+        const curHeightBefore = document.documentElement ? document.documentElement.scrollHeight : 0;
+        const nextY = curHeightBefore > 0 ? Math.min(targetY + 480, curHeightBefore) : targetY + 480;
+        targetY = nextY;
+        try {
+          if (typeof window.scrollTo === "function") {
+            window.scrollTo(0, targetY);
+          } else {
+            window.scrollBy(0, 480);
+          }
+        } catch (_) {}
         if (stepCount % 2 === 0) runDomScan(false);
 
         const curY = window.scrollY;
         const curHeight = document.documentElement ? document.documentElement.scrollHeight : 0;
-        const atBottom = curY + window.innerHeight >= curHeight - 24;
+        const viewH = Math.max(window.innerHeight || 0, 600);
+        const atBottom = curY + viewH >= curHeight - 24;
         if (atBottom && Math.abs(curY - lastScrollY) < 4 && curHeight === lastHeight) {
           stagnantTicks += 1;
         } else {

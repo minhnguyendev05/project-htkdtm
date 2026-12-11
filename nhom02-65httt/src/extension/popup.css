@@ -612,6 +612,53 @@ select {
   color: #065f46;
 }
 
+.sku-head-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.sku-cat {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.mini-btn {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.mini-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mini-run {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.mini-run:hover:not(:disabled) {
+  background: #dbeafe;
+}
+
+.mini-unmark {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+.mini-unmark:hover:not(:disabled) {
+  background: #e2e8f0;
+}
+
 .empty {
   text-align: center;
   color: var(--muted);
