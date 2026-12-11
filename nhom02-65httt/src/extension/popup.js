@@ -1,4 +1,4 @@
-/* Popup UI controller for ERP Smart Pricing Price Clipper v1.5.0. */
+/* Popup UI controller for ERP Smart Pricing Price Clipper v1.5.1. */
 (function () {
   "use strict";
 
@@ -116,9 +116,10 @@
     const keys = Object.keys(state.capturedMap || {});
     const synced = keys.filter((k) => Boolean(state.syncedKeys && state.syncedKeys[k])).length;
     const pending = keys.length - synced;
+    const pruned = Number(state.prunedSyncedCount || 0);
 
-    els.statCaptured.textContent = String(keys.length);
-    els.statSynced.textContent = String(synced);
+    els.statCaptured.textContent = String(keys.length + pruned);
+    els.statSynced.textContent = String(synced + pruned);
     els.statPending.textContent = String(pending);
     els.skuTabCount.textContent = String((state.erpSkus || []).length);
     els.capturedTabCount.textContent = String(keys.length);

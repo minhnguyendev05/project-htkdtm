@@ -14,6 +14,7 @@ const DEFAULT_STATE = {
   visitedSkus: {},
   capturedPdpTabs: {},
   pdpVisitedIds: {},
+  prunedSyncedCount: 0,
   resumeContext: null,
   autoSync: true,
   lastSyncSummary: null,
@@ -146,8 +147,48 @@ async function getState() {
   };
 }
 
+function pruneSyncedEntries(capturedMap, syncedKeys, keepSyncedMax = 2000) {
+  const srcCaptured = capturedMap || {};
+  const srcSynced = syncedKeys || {};
+  const syncedEntryKeys = Object.keys(srcCaptured).filter((k) => Boolean(srcSynced[k]));
+  if (syncedEntryKeys.length <= keepSyncedMax) {
+    return { capturedMap: srcCaptured, syncedKeys: srcSynced, pruned: 0 };
+  }
+  syncedEntryKeys.sort((a, b) => {
+    const ta = String((srcCaptured[a] && srcCaptured[a].capturedAtUtc) || srcSynced[a] || "");
+    const tb = String((srcCaptured[b] && srcCaptured[b].capturedAtUtc) || srcSynced[b] || "");
+    return ta.localeCompare(tb);
+  });
+  const dropCount = syncedEntryKeys.length - keepSyncedMax;
+  const nextCaptured = { ...srcCaptured };
+  const nextSynced = { ...srcSynced };
+  for (let i = 0; i < dropCount; i++) {
+    const k = syncedEntryKeys[i];
+    delete nextCaptured[k];
+    delete nextSynced[k];
+  }
+  return { capturedMap: nextCaptured, syncedKeys: nextSynced, pruned: dropCount };
+}
+
 async function saveState(patch) {
-  await chrome.storage.local.set(patch);
+  try {
+    await chrome.storage.local.set(patch);
+  } catch (err) {
+    const msg = String((err && err.message) || err || "");
+    if (!/quota|kQuotaBytes/i.test(msg)) throw err;
+    const cur = await getState();
+    const mergedCaptured = patch.capturedMap !== undefined ? patch.capturedMap : cur.capturedMap;
+    const mergedSynced = patch.syncedKeys !== undefined ? patch.syncedKeys : cur.syncedKeys;
+    const prevPruned =
+      patch.prunedSyncedCount !== undefined ? patch.prunedSyncedCount : cur.prunedSyncedCount || 0;
+    const trimmed = pruneSyncedEntries(mergedCaptured, mergedSynced, 400);
+    await chrome.storage.local.set({
+      ...patch,
+      capturedMap: trimmed.capturedMap,
+      syncedKeys: trimmed.syncedKeys,
+      prunedSyncedCount: prevPruned + trimmed.pruned,
+    });
+  }
   await updateBadge();
 }
 
@@ -430,13 +471,27 @@ async function ingestCapturedItems(incomingItems) {
       }
     }
 
-    await saveState({ capturedMap, syncedKeys });
+    let prunedDelta = 0;
+    let finalCaptured = capturedMap;
+    let finalSynced = syncedKeys;
+    if (Object.keys(capturedMap).length > 3000) {
+      const trimmed = pruneSyncedEntries(capturedMap, syncedKeys, 2000);
+      finalCaptured = trimmed.capturedMap;
+      finalSynced = trimmed.syncedKeys;
+      prunedDelta = trimmed.pruned;
+    }
 
-    const unsyncedTotal = Object.keys(capturedMap).filter((k) => !syncedKeys[k]).length;
+    await saveState({
+      capturedMap: finalCaptured,
+      syncedKeys: finalSynced,
+      prunedSyncedCount: (state.prunedSyncedCount || 0) + prunedDelta,
+    });
+
+    const unsyncedTotal = Object.keys(finalCaptured).filter((k) => !finalSynced[k]).length;
     return {
       addedCount,
       updatedCount,
-      totalCaptured: Object.keys(capturedMap).length,
+      totalCaptured: Object.keys(finalCaptured).length,
       autoSync: Boolean(state.autoSync),
       hasToken: Boolean(state.token),
       unsyncedTotal,
@@ -526,9 +581,11 @@ async function runSyncBatch(forceAll = false) {
           freshSynced[k] = nowIso;
         }
       }
+      const trimmed = pruneSyncedEntries(freshCaptured, freshSynced, 2000);
       await saveState({
-        capturedMap: freshCaptured,
-        syncedKeys: freshSynced,
+        capturedMap: trimmed.capturedMap,
+        syncedKeys: trimmed.syncedKeys,
+        prunedSyncedCount: (fresh.prunedSyncedCount || 0) + trimmed.pruned,
         lastSyncSummary: summary,
       });
     });
@@ -586,11 +643,37 @@ chrome.runtime.onInstalled.addListener(() => {
         ? { ...state.autoRunner, running: false }
         : { ...DEFAULT_STATE.autoRunner },
     };
-    if ((state.erpSkus || []).length > 0 && Object.keys(state.capturedMap || {}).length > 0) {
-      patch.capturedMap = recomputeMatchesOnMap(state.capturedMap, state.erpSkus);
+    let nextCaptured = state.capturedMap || {};
+    const nextSynced = state.syncedKeys || {};
+    if ((state.erpSkus || []).length > 0 && Object.keys(nextCaptured).length > 0) {
+      nextCaptured = recomputeMatchesOnMap(nextCaptured, state.erpSkus);
+      patch.capturedMap = nextCaptured;
+    }
+    const trimmed = pruneSyncedEntries(nextCaptured, nextSynced, 2000);
+    if (trimmed.pruned > 0) {
+      patch.capturedMap = trimmed.capturedMap;
+      patch.syncedKeys = trimmed.syncedKeys;
+      patch.prunedSyncedCount = (state.prunedSyncedCount || 0) + trimmed.pruned;
+    }
+    if (
+      state.lastSyncSummary &&
+      state.lastSyncSummary.error &&
+      /quota|kQuotaBytes/i.test(state.lastSyncSummary.error)
+    ) {
+      patch.lastSyncSummary = null;
     }
     await saveState(patch);
-  }).catch(() => {});
+    const afterMap = patch.capturedMap || nextCaptured;
+    const afterSynced = patch.syncedKeys || nextSynced;
+    const hasPending = Object.keys(afterMap).some((k) => !afterSynced[k]);
+    return { autoSync: Boolean(state.autoSync), hasToken: Boolean(state.token), hasPending };
+  })
+    .then((info) => {
+      if (info && info.autoSync && info.hasToken && info.hasPending) {
+        syncUnsyncedItems(false).catch(() => {});
+      }
+    })
+    .catch(() => {});
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -1960,6 +2043,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             saveState({
               capturedMap: {},
               syncedKeys: {},
+              prunedSyncedCount: 0,
               capturedPdpTabs: {},
               pdpVisitedIds: {},
               lastSyncSummary: null,
