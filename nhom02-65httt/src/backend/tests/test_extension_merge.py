@@ -14,6 +14,7 @@ from app.models.market import CompetitorPrice, CompetitorPriceHistory
 from app.scripts.merge_extension_capture import (
     export_db_extension_to_snapshot,
     merge_capture_file,
+    sync_snapshot_into_db,
 )
 from fastapi.testclient import TestClient
 
@@ -289,3 +290,81 @@ def test_export_db_extension_to_snapshot_packs_shop_rating_and_history(
     assert row["rating"] is None
     assert row["sold_count"] == 5
     assert row["history"] == [{"date": "2026-11-29", "price": 1350000}]
+
+
+def test_export_chrome_cdp_capture_and_sync_snapshot_into_db(
+    db_session,
+    tmp_path: Path,
+) -> None:
+    cat = Category(code="MOUSE", name="Chuột máy tính")
+    db_session.add(cat)
+    db_session.flush()
+    prod = Product(
+        sku_code="ASUS-IMPACT3",
+        name="Chuột gaming Asus ROG Strix Impact III WL",
+        brand="Asus",
+        model_code="IMPACT3",
+        category_id=cat.id,
+        current_price=Decimal("850000.00"),
+        status="ACTIVE",
+    )
+    db_session.add(prod)
+    db_session.flush()
+
+    unmatched_cdp = CompetitorPrice(
+        product_id=None,
+        sku_code=None,
+        product_name="Chuột Game không dây Asus Rog Strix Impact III wireless",
+        competitor_name="Shopee Gear",
+        marketplace_code="SHOPEE",
+        source_type="API",
+        source_name="Chrome CDP capture",
+        source_url="https://shopee.vn/product/123/44068144899",
+        external_item_id="44068144899",
+        raw_title="Chuột Game không dây Asus Rog Strix Impact III wireless (Trắng)",
+        listed_price=Decimal("1500000.00"),
+        effective_price=Decimal("1350000.00"),
+        confidence=Decimal("0.40"),
+        match_status="REJECTED",
+        observed_at=datetime.now(UTC),
+    )
+    db_session.add(unmatched_cdp)
+    db_session.commit()
+
+    snap_path = tmp_path / "full_snapshot.json.gz"
+    bundle, exported_count, _ = export_db_extension_to_snapshot(
+        snapshot_path=snap_path,
+        db_session=db_session,
+    )
+    assert exported_count == 1
+    assert bundle["matched_sku_count"] == 1
+    assert bundle["items"][0]["sku_code"] == "ASUS-IMPACT3"
+
+    # Inject a new multi-platform WEBSITE listing into snapshot and sync back to DB
+    bundle["items"].append(
+        {
+            "marketplace_code": "WEBSITE",
+            "external_item_id": "mz-impact3",
+            "raw_title": "Chuột Asus ROG Strix Impact III Wireless MemoryZone",
+            "competitor_name": "MemoryZone",
+            "source_type": "API",
+            "source_name": "memoryzone_vn",
+            "source_url": "https://memoryzone.com.vn/products/asus-impact-3",
+            "listed_price": 1390000,
+            "effective_price": 850000,
+            "sku_code": "ASUS-IMPACT3",
+            "match_status": "AUTO_MATCHED",
+            "confidence": 0.95,
+            "observed_at": datetime.now(UTC).isoformat(),
+            "history": [{"date": "2026-12-10", "price": 850000}],
+        }
+    )
+    with gzip.open(snap_path, "wb", compresslevel=9) as fh:
+        fh.write(json.dumps(bundle).encode("utf-8"))
+
+    sync_stats = sync_snapshot_into_db(snapshot_path=snap_path, db_session=db_session)
+    assert sync_stats["inserted"] == 1
+    assert sync_stats["updated"] == 1
+    db_session.refresh(unmatched_cdp)
+    assert unmatched_cdp.sku_code == "ASUS-IMPACT3"
+    assert unmatched_cdp.match_status == "AUTO_MATCHED"

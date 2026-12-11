@@ -79,7 +79,18 @@ _MODEL_MATCH_ALIASES: dict[str, tuple[str, ...]] = {
     "SAND-DUAL-128": ("dual drive", "128gb"),
     "KING-NV2-500": ("nv2 500", "nv2", "500gb"),
     "XIAOMI-CAM-C300": ("c300",),
-    "BASEUS-STAND": ("gia do",),
+    "MAR-EMB2": ("emberton ii", "emberton 2"),
+    "BASEUS-STAND": (
+        "do laptop",
+        "do macbook",
+        "chan de laptop",
+        "de ke laptop",
+        "do baseus cho laptop",
+        "laptop stand",
+        "laptop kickstand",
+        "gia do laptop",
+        "gia do baseus cho laptop",
+    ),
 }
 
 _ACCESSORY_REJECT_TOKENS = (
@@ -101,6 +112,9 @@ _ACCESSORY_REJECT_TOKENS = (
     "bo keycap",
     "chan de",
     "pin thay the",
+    "grip",
+    "feet chuot",
+    "skate chuot",
 )
 
 _SPEC_OR_ACCESSORY_TOKENS = ("keycap", "switch")
@@ -727,7 +741,12 @@ def _include_verified_poc_samples() -> list[dict[str, Any]]:
     return items
 
 
-def _is_likely_accessory(title_norm: str, erp_cat: str, model_norm: str) -> bool:
+def _is_likely_accessory(title_norm: str, erp_cat: str, model_norm: str, sku: str = "") -> bool:
+    if sku == "BASEUS-STAND":
+        if any(bad in title_norm for bad in ("dien thoai", "o to", "xe hoi", "taplo")):
+            return True
+        if any(ok in title_norm for ok in ("laptop", "macbook", "notebook")):
+            return False
     if erp_cat == "POWER" and any(tok in title_norm for tok in ("cap", "day", "sac")):
         return False
     if any(bad in title_norm and bad not in model_norm for bad in _ACCESSORY_REJECT_TOKENS):
@@ -761,7 +780,7 @@ def _match_observation_to_sku(obs: dict[str, Any]) -> tuple[str | None, str, flo
             )
             if other_brand_in_title:
                 continue
-        if _is_likely_accessory(title_norm, cat, model_norm):
+        if _is_likely_accessory(title_norm, cat, model_norm, sku=sku):
             continue
 
         ratio = eff_price / float(ref_price)

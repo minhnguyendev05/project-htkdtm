@@ -112,3 +112,69 @@ def test_matching_akko_3087_and_rejecting_cross_brand_or_different_model():
         },
     )
     assert res_case["status"] == "REJECTED"
+
+
+def test_matching_asus_impact3_and_baseus_laptop_stand_aliases() -> None:
+    asus_impact = {
+        "sku": "ASUS-IMPACT3",
+        "name": "Chuột gaming Asus ROG Strix Impact III WL",
+        "brand": "Asus",
+        "model_code": "IMPACT3",
+        "current_price": 850_000,
+    }
+    baseus_stand = {
+        "sku": "BASEUS-STAND",
+        "name": "Giá đỡ laptop nhôm gấp gọn Baseus Ultra Stable",
+        "brand": "Baseus",
+        "model_code": "Ultra Stable",
+        "current_price": 349_000,
+    }
+
+    assert (
+        match_sku(
+            asus_impact,
+            {
+                "product_id": "44068144899",
+                "title": "Chuột Game không dây Asus Rog Strix Impact III wireless (Trắng)",
+                "brand": None,
+                "price_vnd": 1_350_000,
+            },
+        )["status"]
+        == "MATCHED"
+    )
+    assert (
+        match_sku(
+            asus_impact,
+            {
+                "product_id": "43362076092",
+                "title": "Chuột Grip Asus ROG Strix Impact III Không Dây Có Dây",
+                "brand": None,
+                "price_vnd": 155_631,
+            },
+        )["status"]
+        == "REJECTED"
+    )
+    assert (
+        match_sku(
+            baseus_stand,
+            {
+                "product_id": "4060616130",
+                "title": "Giá đỡ BASEUS cho Laptop/Macbook Air Pro cỡ 13/14/15/16 Inch",
+                "brand": None,
+                "price_vnd": 369_000,
+            },
+        )["status"]
+        == "MATCHED"
+    )
+    assert (
+        match_sku(
+            baseus_stand,
+            {
+                "product_id": "24352734731",
+                "title": "Baseus Giá đỡ điện thoại trên ô tô kim loại trọng lực",
+                "brand": None,
+                "price_vnd": 239_000,
+            },
+        )["status"]
+        == "REJECTED"
+    )
