@@ -622,6 +622,10 @@ select {
 .sku-cat {
   font-size: 10px;
   color: var(--muted);
+  max-width: 82px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mini-btn {
@@ -647,6 +651,16 @@ select {
 
 .mini-run:hover:not(:disabled) {
   background: #dbeafe;
+}
+
+.mini-run-one {
+  background: #ecfdf5;
+  border-color: #99f6e4;
+  color: #0f766e;
+}
+
+.mini-run-one:hover:not(:disabled) {
+  background: #ccfbf1;
 }
 
 .mini-unmark {

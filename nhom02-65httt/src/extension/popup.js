@@ -1,4 +1,4 @@
-/* Popup UI controller for ERP Smart Pricing Price Clipper v1.5.1. */
+/* Popup UI controller for ERP Smart Pricing Price Clipper v1.5.2. */
 (function () {
   "use strict";
 
@@ -229,16 +229,17 @@
         const visited = new Set(visitedMap[sku.skuCode] || []);
         const kw = H.buildSmartKeyword(sku);
         const unmarkBtnHtml = visited.has(selectedPlat)
-          ? `<button class="mini-btn mini-unmark" data-unmark-from="${escapeHtml(sku.skuCode)}" title="Bỏ dấu ✓ trên ${escapeHtml(selectedPlat.toUpperCase())} từ SKU này trở xuống">↺</button>`
+          ? `<button class="mini-btn mini-unmark" data-unmark-one="${escapeHtml(sku.skuCode)}" title="Bỏ dấu ✓ của riêng ${escapeHtml(sku.skuCode)} trên ${escapeHtml(selectedPlat.toUpperCase())}">↺</button>`
           : "";
         return `
           <div class="item-card" data-sku="${escapeHtml(sku.skuCode)}">
             <div class="item-head">
               <span class="sku-code">${escapeHtml(sku.skuCode)}</span>
               <div class="sku-head-right">
-                <span class="sku-cat">${escapeHtml(sku.categoryName || "")}</span>
+                <span class="sku-cat" title="${escapeHtml(sku.categoryName || "")}">${escapeHtml(sku.categoryName || "")}</span>
                 ${unmarkBtnHtml}
-                <button class="mini-btn mini-run" data-run-from="${escapeHtml(sku.skuCode)}" ${isRunnerBusy ? "disabled" : ""} title="Chạy tự động từ SKU này trở xuống trên ${escapeHtml(selectedPlat.toUpperCase())}">▶ Từ đây</button>
+                <button class="mini-btn mini-run-one" data-run-one="${escapeHtml(sku.skuCode)}" ${isRunnerBusy ? "disabled" : ""} title="Chỉ tự chạy riêng 1 SKU này trên ${escapeHtml(selectedPlat.toUpperCase())}">▶ 1 SKU</button>
+                <button class="mini-btn mini-run" data-run-from="${escapeHtml(sku.skuCode)}" ${isRunnerBusy ? "disabled" : ""} title="Chạy loạt SKU từ mã này trở xuống (giữ nguyên tick các mã khác)">▶ Từ đây</button>
               </div>
             </div>
             <div class="item-title">${escapeHtml(sku.name)}</div>
@@ -272,6 +273,29 @@
       });
     });
 
+    els.skuList.querySelectorAll("[data-run-one]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!currentState) return;
+        const oneCode = btn.getAttribute("data-run-one");
+        const plat = els.nextPlatformSelect ? els.nextPlatformSelect.value : "shopee";
+        if (!oneCode) return;
+        dismissedRunnerAt = null;
+        btn.disabled = true;
+        try {
+          const res = await sendBg({
+            type: "START_AUTO_SKU_BATCH",
+            platform: plat,
+            skuCodes: [oneCode],
+            autoConfig: collectAutoConfigPatch(),
+          });
+          renderAll(res.state);
+        } catch (err) {
+          showBannerMessage(err.message || "Không thể chạy SKU này.", true);
+          if (currentState) renderAll(currentState);
+        }
+      });
+    });
+
     els.skuList.querySelectorAll("[data-run-from]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         if (!currentState) return;
@@ -288,7 +312,6 @@
         dismissedRunnerAt = null;
         btn.disabled = true;
         try {
-          await sendBg({ type: "UNMARK_VISITED", skuCodes: codes, platform: plat });
           const res = await sendBg({
             type: "START_AUTO_SKU_BATCH",
             platform: plat,
@@ -303,18 +326,15 @@
       });
     });
 
-    els.skuList.querySelectorAll("[data-unmark-from]").forEach((btn) => {
+    els.skuList.querySelectorAll("[data-unmark-one]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         if (!currentState) return;
-        const fromCode = btn.getAttribute("data-unmark-from");
+        const oneCode = btn.getAttribute("data-unmark-one");
         const plat = els.nextPlatformSelect ? els.nextPlatformSelect.value : "shopee";
-        const filtered = getFilteredSkus(currentState);
-        const startIdx = filtered.findIndex((s) => s.skuCode === fromCode);
-        if (startIdx < 0) return;
-        const codes = filtered.slice(startIdx).map((s) => s.skuCode);
-        const res = await sendBg({ type: "UNMARK_VISITED", skuCodes: codes, platform: plat });
+        if (!oneCode) return;
+        const res = await sendBg({ type: "UNMARK_VISITED", skuCodes: [oneCode], platform: plat });
         renderAll(res.state);
-        showBannerMessage(`Đã bỏ dấu ✓ từ ${fromCode} trở xuống (${codes.length} mã).`, false);
+        showBannerMessage(`Đã bỏ dấu ✓ của ${oneCode}.`, false);
       });
     });
   }
