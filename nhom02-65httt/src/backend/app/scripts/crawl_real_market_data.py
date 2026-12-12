@@ -10,6 +10,7 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
 import gzip
 import json
 import re
@@ -205,6 +206,226 @@ _LAZADA_URLS: tuple[tuple[str, str], ...] = (
     (
         "TPLINK-C210",
         "https://www.lazada.vn/products/camera-wifi-trong-nha-tapo-c210-3mp-xoay-360-do-dam-thoai-hai-chieu-phat-hien-chuyen-dong-canh-bao-den-i13434054677-s117209689559.html",
+    ),
+    (
+        "AKKO-3087",
+        "https://www.lazada.vn/products/ban-phim-co-akko-3087-rf-matcha-red-bean-24ghz-akko-sw-v3-hang-chinh-hang-i2227053203.html",
+    ),
+    (
+        "AKKO-5075B",
+        "https://www.lazada.vn/products/ban-phim-co-akko-5075b-plus-s-5075b-plus-dracula-castle-multi-modes-rgb-gasket-mount-hang-chinh-hang-i2097306206.html",
+    ),
+    (
+        "DAREU-EK87",
+        "https://www.lazada.vn/products/ban-phim-co-gaming-dareu-ek87-v2-grayxblack-2-sides-rgb-strip-multi-led-pbt-double-shot-oem-profile-dareu-dream-sw-i2770926487.html",
+    ),
+    (
+        "LOGI-K580",
+        "https://www.lazada.vn/products/ban-phim-khong-day-bluetooth-logitech-k580-ket-noi-2-thiet-bi-pin-2-nam-manh-gon-phu-hop-pc-ipad-dien-thoai-i1063088054.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/bn-phm-c-dareu-ek87-pro-triple-mode--87-phm--cloud-switch--gasket-mount--bo-hnh-24-thng-i13333007428.html",
+    ),
+    (
+        "TPLINK-RE305",
+        "https://www.lazada.vn/products/bo-mo-rong-song-wi-fi-ac1200-tp-link-re305-i3209546009.html",
+    ),
+    (
+        "XIAOMI-AX3000T",
+        "https://www.lazada.vn/products/bo-phat-wifi-mesh-wifi-6-xiaomi-ax3000t-ax3000-i3315361843-s16182202142.html",
+    ),
+    (
+        "XIAOMI-AX3000T",
+        "https://www.lazada.vn/products/bo-phat-wifi-router-xiaomi-ax3000t-voi-ho-tro-wi-fi-6-mesh-i2122690224.html",
+    ),
+    (
+        "XIAOMI-AX3000T",
+        "https://www.lazada.vn/products/bo-phat-wifi-xiaomi-router-ax3000t-eu-dvb4423gl-ban-quoc-te-hang-chinh-hang-i3165791308.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/bo-suu-tap-ugreen-x-pop-martsac-ugreen-nexode-pro-100w-4-cong-phien-ban-pop-mart-hacipupu20261211-10am-sale-i13511349523.html",
+    ),
+    (
+        "XIAOMI-CAM-C300",
+        "https://www.lazada.vn/products/camera-wifi-xiaomi-smart-camera-c300-camera-ip-giam-sat-2k-1296p-ban-quoc-te-bhr6540gl-hang-chinh-hang-i2306000660.html",
+    ),
+    (
+        "LOGI-MXA3S",
+        "https://www.lazada.vn/products/chuot-khong-day-bluetooth-logitech-mx-anywhere-3s-mau-than-chi-chinh-hang-bao-hanh-12-thang-i13429417572.html",
+    ),
+    (
+        "LOGI-M196",
+        "https://www.lazada.vn/products/chuot-khong-day-logitech-m196-bao-hanh-12-thang-i2861507090.html",
+    ),
+    (
+        "LOGI-M240",
+        "https://www.lazada.vn/products/chuot-khong-day-logitech-m240-silent-bluetooth-hang-chinh-hang-i2302160200.html",
+    ),
+    (
+        "LOGI-M220",
+        "https://www.lazada.vn/products/chuot-khong-day-logitech-m330-silent-plus-giam-on-m331-m220-m221-m333-i799402953-s11876148896.html",
+    ),
+    (
+        "RAZER-ORV2",
+        "https://www.lazada.vn/products/chuot-khong-day-razer-orochi-v2-i2482239418.html",
+    ),
+    (
+        "LOGI-M240",
+        "https://www.lazada.vn/products/chuot-khong-day-silent-bluetooth-logitech-m240-i13394780203.html",
+    ),
+    (
+        "LOGI-M240",
+        "https://www.lazada.vn/products/chuot-logitech-m240-mau-den-silent-khong-day-nho-gon-tuong-thich-windows-macos-chromeos-i2818007252.html",
+    ),
+    (
+        "LOGI-M196",
+        "https://www.lazada.vn/products/chut-khng-dy-bluetooth-logitech-m196--thit-k-cho-tay-thoi-mi-thi-lng-pin-12-thng-i13533927360.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/coc-sac-nhanh-anker-nano-2-100w-3-cong-pdpps-5aqc-a2145-cho-dien-thoai-may-tinh-bang-laptop-i2118561234-s9968723833.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/combo-ban-phim-khong-day-logitech-k380s-va-chuot-khong-day-logitech-m350s-yen-tinh-va-di-dong-phan-mem-tuy-chinh-easy-switch-cho-windows-macos-ipados-i2425367518.html",
+    ),
+    (
+        "ANKER-PRIME-67W",
+        "https://www.lazada.vn/products/cu-sac-nhanh-anker-735-prime-67w-gan-3-cong-a2669-sac-nhanh-dien-thoai-laptop-i1492101379.html",
+    ),
+    (
+        "UGR-GAN-65W",
+        "https://www.lazada.vn/products/cu-sac-type-c-65w-ugreen-nexode-pro-x753-gan-ultra-slim-sac-nhanh-65w-sieu-mong-gan-bao-hanh-18-thang-1-doi-1-15817-i2736334179.html",
+    ),
+    (
+        "KASP-STD-1D",
+        "https://www.lazada.vn/products/kaspersky-standard-2025-1-thiet-bi-1-nam-i2474998965.html",
+    ),
+    (
+        "MS-365-PERS",
+        "https://www.lazada.vn/products/key-gia-han-hoac-mua-moi-phan-mem-microsoft-365-personal-danh-cho-1-nguoi-12-thang-5-thiet-bitai-khoan-word-excel-powerpoint-1tb-onedrive-i985964411.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/key-online-microsoft-365-personal-01-nam-01-tai-khoan-05-thiet-bi-i1908127457.html",
+    ),
+    (
+        "MS-365-PERS",
+        "https://www.lazada.vn/products/key-online-microsoft-365-personal-01-nam-01-tai-khoan-05-thiet-bi-i1912438952.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/keychron-ban-phim-co-khong-day-tenkeyless-keychron-k8-pro-max-retro-rgb-hotswap-switch-banana-do-on-thap-i13352825086.html",
+    ),
+    (
+        "KEYC-K3V2",
+        "https://www.lazada.vn/products/keychron-k3v2-ban-phim-co-sieu-mong-i1431117025.html",
+    ),
+    (
+        "LOGI-M240",
+        "https://www.lazada.vn/products/logitech-chuot-bluetooth-logitech-m196-i13416530722.html",
+    ),
+    (
+        "LOGI-M240",
+        "https://www.lazada.vn/products/logitech-m240-silent-bluetooth-mouse-with-comfortable-shape-i2340914226.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/o-cung-di-dong-usb-31-sandisk-ultra-dual-drive-luxe-bao-hanh-60-thang-i3173489610.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/pdp-i13389905158.html",
+    ),
+    (
+        "UGR-GAN-100W",
+        "https://www.lazada.vn/products/pdp-i13481365940.html",
+    ),
+    (
+        "KASP-STD-1D",
+        "https://www.lazada.vn/products/pdp-i2394588391.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/pdp-i2652284752.html",
+    ),
+    (
+        "AKKO-5075B",
+        "https://www.lazada.vn/products/pdp-i2820620933.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/pdp-i2952520552.html",
+    ),
+    (
+        "TPLINK-AX53",
+        "https://www.lazada.vn/products/pdp-i3229537249.html",
+    ),
+    (
+        "KASP-PLUS-1D",
+        "https://www.lazada.vn/products/phan-mem-diet-virus-kaspersky-standard-5-thiet-binam-hang-chinh-hang-i2499296331.html",
+    ),
+    (
+        "KASP-STD-1D",
+        "https://www.lazada.vn/products/phan-mem-diet-virus-kaspersky-standard-i2498024157.html",
+    ),
+    (
+        "BASEUS-BIPOW-20K",
+        "https://www.lazada.vn/products/pin-sc-d-phng-15w20w-baseus-bipow-digital-display-power-bank-dung-lng-10000mah-20000-mah30000-mah-i1835389963.html",
+    ),
+    (
+        "ANKER-ZOLO-10K",
+        "https://www.lazada.vn/products/sac-du-phong-anker-zolo-a110j-10000mah-chuan-ccc-trung-quoc-sac-nhanh-30w-len-toi-3000-chu-ky-sac-i13401749933.html",
+    ),
+    (
+        "ANKER-312-20W",
+        "https://www.lazada.vn/products/sc-nhanh-anker-312-20w--a2678--hng-chnh-hng-i2505327413.html",
+    ),
+    (
+        "UGR-GAN-65W",
+        "https://www.lazada.vn/products/sc-ugreen-nexode-65w-usb-c-gan-cd244-i2761853043.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/tai-nghe-chng-n-sony-whch720n--chnh-hng-dgw--pin-50h--kt-ni-a-im--bo-hnh-12-thng-i13463445303.html",
+    ),
+    (
+        "ASUS-IMPACT3",
+        "https://www.lazada.vn/products/chut-chi-game-c-dy-asus-rog-strix-impact-iii-usb-rgb-en-hng-chnh-hng-i2669280839.html",
+    ),
+    (
+        "LOGI-G502H",
+        "https://www.lazada.vn/products/chut-game-hiu-sut-cao-logitech-g502-hero-cm-bin-hero-25k-rgb-lightsync-11-nt-lp-trnh-iu-chnh-trng-lng-pc-i280062489.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/chut-gaming-asus-rog-strix-impact-iii-hng-chnh-hng-bo-hnh-24-thng-i2896972464.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/hub-usb-c-ugreen-voi-hdmi-4k-bo-chuyen-doi-da-cong-type-c-5-trong-1-giao-hang-nguon-100w-dock-thunderbolt-3-voi-3-cong-usb-cao-cap-i2803361335.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/pdp-i13500533176.html",
+    ),
+    (
+        "JBL-T520BT",
+        "https://www.lazada.vn/products/pdp-i2423578053.html",
+    ),
+    (
+        "CANDIDATE",
+        "https://www.lazada.vn/products/samsung-990-pro-1tb-nvme-pcie-40-ban-heatsink-i13489902103-s117468162224.html",
+    ),
+    (
+        "BASEUS-GAN5-65W",
+        "https://www.lazada.vn/products/sc-nhanh-baseus-c-sc-nhanh-gan5-pro-65w-3-cng-i1731884150.html",
+    ),
+    (
+        "SONY-XM5",
+        "https://www.lazada.vn/products/tai-nghe-sony-wh1000xm5-hng-chnh-hng-i2400834141.html",
     ),
 )
 
@@ -885,6 +1106,10 @@ def _crawl_lazada_live(client: httpx.Client) -> list[dict[str, Any]]:
         try:
             res = crawl_lazada_direct_pdp(client, url)
             eff = _parse_vnd(res.get("price_vnd"))
+            if (not eff or not res.get("name")) and out:
+                time.sleep(0.8)
+                res = crawl_lazada_direct_pdp(client, url)
+                eff = _parse_vnd(res.get("price_vnd"))
             if not eff or not res.get("name"):
                 consecutive_empty += 1
                 # Bail early if Lazada returns anti-bot pages on initial probes
@@ -910,7 +1135,7 @@ def _crawl_lazada_live(client: httpx.Client) -> list[dict[str, Any]]:
                     "history": [{"date": now_iso[:10], "price": eff}],
                 }
             )
-            time.sleep(0.15)
+            time.sleep(0.35)
         except Exception:
             consecutive_empty += 1
             if idx <= 2 and consecutive_empty >= 2 and not out:
@@ -1085,148 +1310,151 @@ def _load_existing_snapshot_items() -> list[dict[str, Any]]:
         return []
 
 
-def crawl_all_real_market_data() -> dict[str, Any]:
+def crawl_all_real_market_data(*, lazada_only: bool = False) -> dict[str, Any]:
     """Crawl live sources across all 65 SKUs + broad tech catalogs, dedup, and match."""
     existing_snapshot_items = _load_existing_snapshot_items()
     raw_items: list[dict[str, Any]] = []
-    raw_items.extend(_include_verified_poc_samples())
 
     with _make_client() as client:
         raw_items.extend(_crawl_lazada_live(client))
 
-    # Parallel multi-store official VN retail catalogs (MemoryZone, XGear, PlayZone, etc.)
-    def _run_store_crawl(cfg: tuple[str, str, str, str, int, str]) -> list[dict[str, Any]]:
-        domain, src_name, comp_name, prefix, max_pg, u_mode = cfg
-        with _make_client() as c:
-            return _crawl_json_store_catalog(
-                c,
-                domain,
-                src_name,
-                comp_name,
-                prefix,
-                max_pages=max_pg,
-                url_mode=u_mode,
-            )
+    if not lazada_only:
+        raw_items.extend(_include_verified_poc_samples())
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        futs = [pool.submit(_run_store_crawl, cfg) for cfg in _JSON_STORE_SOURCES]
-        for fut in as_completed(futs):
-            raw_items.extend(fut.result())
-
-    # Parallel WooCommerce Store API VN specialist gear stores
-    def _run_wc_crawl(cfg: tuple[str, str, str, str, int]) -> list[dict[str, Any]]:
-        domain, src_name, comp_name, prefix, max_pg = cfg
-        with _make_client() as c:
-            return _crawl_woocommerce_store(
-                c,
-                domain,
-                src_name,
-                comp_name,
-                prefix,
-                max_pages=max_pg,
-            )
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        wc_futs = [pool.submit(_run_wc_crawl, cfg) for cfg in _WOOCOMMERCE_STORE_SOURCES]
-        for fut in as_completed(wc_futs):
-            raw_items.extend(fut.result())
-
-    # Parallel CellphoneS GraphQL v2 official categories
-    def _run_cps_cat(cfg: tuple[str, int]) -> list[dict[str, Any]]:
-        cid, max_pg = cfg
-        with _make_client() as c:
-            return _crawl_cellphones_category(c, cid, max_pages=max_pg)
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for fut in as_completed([pool.submit(_run_cps_cat, cfg) for cfg in _CELLPHONES_CATEGORIES]):
-            raw_items.extend(fut.result())
-
-    # Parallel Teko Discovery search across Phong Vũ & VNShop for 65 SKU keywords
-    pv_keywords = [
-        _SEARCH_KEYWORD_OVERRIDES.get(sku, f"{brand} {model}")
-        for sku, _, brand, model, _, _, _, _, _, _ in SKUS_SEED
-    ]
-
-    def _run_teko_batch(kws: list[str]) -> list[dict[str, Any]]:
-        collected: list[dict[str, Any]] = []
-        with _make_client() as c:
-            for kw in kws:
-                collected.extend(
-                    _crawl_teko_keyword(
-                        c,
-                        kw,
-                        terminal_code="phongvu",
-                        id_prefix="pv",
-                        source_name="phongvu_vn",
-                        default_competitor="Phong Vũ Official",
-                        base_url="https://phongvu.vn",
-                        page_size=40,
-                    )
-                )
-                collected.extend(
-                    _crawl_teko_keyword(
-                        c,
-                        kw,
-                        terminal_code="vnshop",
-                        id_prefix="vns",
-                        source_name="vnshop_teko",
-                        default_competitor="VNShop Marketplace",
-                        base_url="https://vnshop.vn",
-                        page_size=40,
-                    )
-                )
-                time.sleep(0.05)
-        return collected
-
-    pv_chunks = [pv_keywords[i::4] for i in range(4)]
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for fut in as_completed([pool.submit(_run_teko_batch, ch) for ch in pv_chunks]):
-            raw_items.extend(fut.result())
-
-    # Probe Tiki once; skip full Tiki fan-out if HTTP 403/throttled to avoid delay
-    with _make_client() as client:
-        tiki_probe = _crawl_tiki_keyword(client, "chuot logitech", limit=5, page=1)
-    if tiki_probe:
-        raw_items.extend(tiki_probe)
-        tiki_queries: list[tuple[str, int, int]] = []
-        for sku, _, brand, model, _, _, _, _, _, _ in SKUS_SEED:
-            kw = _SEARCH_KEYWORD_OVERRIDES.get(sku, f"{brand} {model}")
-            tiki_queries.append((kw, 15, 1))
-        for q_extra, pages in _TIKI_EXTRA_QUERIES:
-            for pg in range(1, pages + 1):
-                tiki_queries.append((q_extra, 35, pg))
-
-        def _run_tiki_batch(batch: list[tuple[str, int, int]]) -> list[dict[str, Any]]:
-            collected: list[dict[str, Any]] = []
+        # Parallel multi-store official VN retail catalogs (MemoryZone, XGear, PlayZone, etc.)
+        def _run_store_crawl(cfg: tuple[str, str, str, str, int, str]) -> list[dict[str, Any]]:
+            domain, src_name, comp_name, prefix, max_pg, u_mode = cfg
             with _make_client() as c:
-                for q_str, lim, pg in batch:
-                    collected.extend(_crawl_tiki_keyword(c, q_str, limit=lim, page=pg))
-                    time.sleep(0.25)
-            return collected
+                return _crawl_json_store_catalog(
+                    c,
+                    domain,
+                    src_name,
+                    comp_name,
+                    prefix,
+                    max_pages=max_pg,
+                    url_mode=u_mode,
+                )
 
-        chunks = [tiki_queries[i::2] for i in range(2)]
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            for fut in as_completed([pool.submit(_run_tiki_batch, ch) for ch in chunks]):
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futs = [pool.submit(_run_store_crawl, cfg) for cfg in _JSON_STORE_SOURCES]
+            for fut in as_completed(futs):
                 raw_items.extend(fut.result())
 
-    # LichSuGia (Shopee + multi-month price history) with gentle 2-worker throttling
-    lsg_keywords = [
-        _SEARCH_KEYWORD_OVERRIDES.get(sku, f"{brand} {model}")
-        for sku, _, brand, model, _, _, _, _, _, _ in SKUS_SEED
-    ]
+        # Parallel WooCommerce Store API VN specialist gear stores
+        def _run_wc_crawl(cfg: tuple[str, str, str, str, int]) -> list[dict[str, Any]]:
+            domain, src_name, comp_name, prefix, max_pg = cfg
+            with _make_client() as c:
+                return _crawl_woocommerce_store(
+                    c,
+                    domain,
+                    src_name,
+                    comp_name,
+                    prefix,
+                    max_pages=max_pg,
+                )
 
-    def _run_lsg_batch(kws: list[str]) -> list[dict[str, Any]]:
-        collected: list[dict[str, Any]] = []
-        with _make_client() as c:
-            for kw in kws:
-                collected.extend(_crawl_shopee_via_lichsugia_keyword(c, kw, max_items=8))
-                time.sleep(0.15)
-        return collected
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            wc_futs = [pool.submit(_run_wc_crawl, cfg) for cfg in _WOOCOMMERCE_STORE_SOURCES]
+            for fut in as_completed(wc_futs):
+                raw_items.extend(fut.result())
 
-    lsg_chunks = [lsg_keywords[i::2] for i in range(2)]
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        for fut in as_completed([pool.submit(_run_lsg_batch, ch) for ch in lsg_chunks]):
-            raw_items.extend(fut.result())
+        # Parallel CellphoneS GraphQL v2 official categories
+        def _run_cps_cat(cfg: tuple[str, int]) -> list[dict[str, Any]]:
+            cid, max_pg = cfg
+            with _make_client() as c:
+                return _crawl_cellphones_category(c, cid, max_pages=max_pg)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            cps_futs = [pool.submit(_run_cps_cat, cfg) for cfg in _CELLPHONES_CATEGORIES]
+            for fut in as_completed(cps_futs):
+                raw_items.extend(fut.result())
+
+        # Parallel Teko Discovery search across Phong Vũ & VNShop for 65 SKU keywords
+        pv_keywords = [
+            _SEARCH_KEYWORD_OVERRIDES.get(sku, f"{brand} {model}")
+            for sku, _, brand, model, _, _, _, _, _, _ in SKUS_SEED
+        ]
+
+        def _run_teko_batch(kws: list[str]) -> list[dict[str, Any]]:
+            collected: list[dict[str, Any]] = []
+            with _make_client() as c:
+                for kw in kws:
+                    collected.extend(
+                        _crawl_teko_keyword(
+                            c,
+                            kw,
+                            terminal_code="phongvu",
+                            id_prefix="pv",
+                            source_name="phongvu_vn",
+                            default_competitor="Phong Vũ Official",
+                            base_url="https://phongvu.vn",
+                            page_size=40,
+                        )
+                    )
+                    collected.extend(
+                        _crawl_teko_keyword(
+                            c,
+                            kw,
+                            terminal_code="vnshop",
+                            id_prefix="vns",
+                            source_name="vnshop_teko",
+                            default_competitor="VNShop Marketplace",
+                            base_url="https://vnshop.vn",
+                            page_size=40,
+                        )
+                    )
+                    time.sleep(0.05)
+            return collected
+
+        pv_chunks = [pv_keywords[i::4] for i in range(4)]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for fut in as_completed([pool.submit(_run_teko_batch, ch) for ch in pv_chunks]):
+                raw_items.extend(fut.result())
+
+        # Probe Tiki once; skip full Tiki fan-out if HTTP 403/throttled to avoid delay
+        with _make_client() as client:
+            tiki_probe = _crawl_tiki_keyword(client, "chuot logitech", limit=5, page=1)
+        if tiki_probe:
+            raw_items.extend(tiki_probe)
+            tiki_queries: list[tuple[str, int, int]] = []
+            for sku, _, brand, model, _, _, _, _, _, _ in SKUS_SEED:
+                kw = _SEARCH_KEYWORD_OVERRIDES.get(sku, f"{brand} {model}")
+                tiki_queries.append((kw, 15, 1))
+            for q_extra, pages in _TIKI_EXTRA_QUERIES:
+                for pg in range(1, pages + 1):
+                    tiki_queries.append((q_extra, 35, pg))
+
+            def _run_tiki_batch(batch: list[tuple[str, int, int]]) -> list[dict[str, Any]]:
+                collected: list[dict[str, Any]] = []
+                with _make_client() as c:
+                    for q_str, lim, pg in batch:
+                        collected.extend(_crawl_tiki_keyword(c, q_str, limit=lim, page=pg))
+                        time.sleep(0.25)
+                return collected
+
+            chunks = [tiki_queries[i::2] for i in range(2)]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                for fut in as_completed([pool.submit(_run_tiki_batch, ch) for ch in chunks]):
+                    raw_items.extend(fut.result())
+
+        # LichSuGia (Shopee + multi-month price history) with gentle 2-worker throttling
+        lsg_keywords = [
+            _SEARCH_KEYWORD_OVERRIDES.get(sku, f"{brand} {model}")
+            for sku, _, brand, model, _, _, _, _, _, _ in SKUS_SEED
+        ]
+
+        def _run_lsg_batch(kws: list[str]) -> list[dict[str, Any]]:
+            collected: list[dict[str, Any]] = []
+            with _make_client() as c:
+                for kw in kws:
+                    collected.extend(_crawl_shopee_via_lichsugia_keyword(c, kw, max_items=8))
+                    time.sleep(0.15)
+            return collected
+
+        lsg_chunks = [lsg_keywords[i::2] for i in range(2)]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for fut in as_completed([pool.submit(_run_lsg_batch, ch) for ch in lsg_chunks]):
+                raw_items.extend(fut.result())
 
     # Seed dedup with ALL existing snapshot items so Extension, Tiki, Lazada, and past rows survive
     dedup: dict[tuple[str, str], dict[str, Any]] = {}
@@ -1340,9 +1568,16 @@ def crawl_all_real_market_data() -> dict[str, Any]:
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Multi-platform real market crawler")
+    parser.add_argument(
+        "--lazada-only",
+        action="store_true",
+        help="Only crawl Lazada direct PDPs and merge into existing snapshot",
+    )
+    args = parser.parse_args(argv)
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    bundle = crawl_all_real_market_data()
+    bundle = crawl_all_real_market_data(lazada_only=args.lazada_only)
     raw_bytes = json.dumps(bundle, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     with gzip.open(OUT_PATH, "wb", compresslevel=9) as fh:
         fh.write(raw_bytes)
