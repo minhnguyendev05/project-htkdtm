@@ -1,30 +1,72 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, Search } from 'lucide-react';
+import { Download, Pencil, Search } from 'lucide-react';
+import { useAuth } from '@/auth/AuthContext';
 import {
   Button,
   Card,
   CardBody,
   DemoBadge,
   ErrorState,
+  Field,
   Input,
   KpiCard,
   LoadingState,
   PageHeader,
   Select,
 } from '@/components/ui/primitives';
+import { Modal } from '@/components/ui/Modal';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { useAsync } from '@/hooks/useAsync';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
-import { listProducts, listSuppliers } from '@/mocks/api';
+import { listProducts, listSuppliers, updateProductCosts } from '@/mocks/api';
 import { downloadCsv } from '@/lib/csv';
 import { money } from '@/lib/format';
 import type { Product } from '@/types/domain';
 
 export function CostsPage() {
+  const { has } = useAuth();
+  const canWrite = has('product.write');
   const [term, setTerm] = useState('');
   const [supplierId, setSupplierId] = useState('');
   const q = useDebouncedValue(term);
+
+  const [editing, setEditing] = useState<Product | null>(null);
+  const [purchase, setPurchase] = useState('0');
+  const [inbound, setInbound] = useState('0');
+  const [packaging, setPackaging] = useState('0');
+  const [other, setOther] = useState('0');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  function openEdit(p: Product) {
+    setErr(null);
+    setPurchase(String(p.costBreakdown.purchase));
+    setInbound(String(p.costBreakdown.inbound));
+    setPackaging(String(p.costBreakdown.packaging));
+    setOther(String(p.costBreakdown.other));
+    setEditing(p);
+  }
+
+  async function onSaveCost() {
+    if (!editing) return;
+    setSaving(true);
+    setErr(null);
+    try {
+      await updateProductCosts(editing.id, {
+        purchaseCost: Number(purchase) || 0,
+        inboundCost: Number(inbound) || 0,
+        packagingCost: Number(packaging) || 0,
+        otherCost: Number(other) || 0,
+      });
+      setEditing(null);
+      reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Không cập nhật được giá vốn.');
+    } finally {
+      setSaving(false);
+    }
+  }
 
   const { data, loading, error, reload } = useAsync(
     () =>
@@ -109,6 +151,20 @@ export function CostsPage() {
       align: 'right',
       render: (p) => <span className="tnum text-muted">{money(p.currentPrice)}</span>,
     },
+    ...(canWrite
+      ? [
+          {
+            key: 'actions',
+            header: '',
+            align: 'right' as const,
+            render: (p: Product) => (
+              <Button variant="ghost" size="sm" onClick={() => openEdit(p)}>
+                <Pencil className="size-3.5" aria-hidden="true" /> Sửa vốn
+              </Button>
+            ),
+          },
+        ]
+      : []),
   ];
 
   function exportCsv() {
@@ -215,6 +271,39 @@ export function CostsPage() {
       <CardBody className="mt-3 rounded-[var(--radius-card)] border border-border bg-surface-subtle text-xs text-muted">
         Chi phí phân bổ theo cấu hình danh mục và nhà cung cấp từ PostgreSQL.
       </CardBody>
+
+      <Modal
+        open={editing !== null}
+        title={`Cập nhật giá vốn · ${editing?.skuCode ?? ''}`}
+        description="Thay đổi cấu thành giá vốn sẽ được ghi vào Audit Log."
+        onClose={() => setEditing(null)}
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setEditing(null)}>
+              Huỷ
+            </Button>
+            <Button variant="primary" size="sm" onClick={onSaveCost} disabled={saving}>
+              {saving ? 'Đang lưu…' : 'Lưu giá vốn'}
+            </Button>
+          </>
+        }
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Giá mua (₫)" htmlFor="cost-purchase">
+            <Input id="cost-purchase" type="number" min={0} value={purchase} onChange={(e) => setPurchase(e.target.value)} />
+          </Field>
+          <Field label="Vận chuyển đầu vào (₫)" htmlFor="cost-inbound">
+            <Input id="cost-inbound" type="number" min={0} value={inbound} onChange={(e) => setInbound(e.target.value)} />
+          </Field>
+          <Field label="Đóng gói (₫)" htmlFor="cost-packaging">
+            <Input id="cost-packaging" type="number" min={0} value={packaging} onChange={(e) => setPackaging(e.target.value)} />
+          </Field>
+          <Field label="Chi phí khác (₫)" htmlFor="cost-other">
+            <Input id="cost-other" type="number" min={0} value={other} onChange={(e) => setOther(e.target.value)} />
+          </Field>
+          {err ? <p className="sm:col-span-2 text-xs text-danger" role="alert">{err}</p> : null}
+        </div>
+      </Modal>
     </>
   );
 }

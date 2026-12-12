@@ -16,9 +16,9 @@
 |---|---:|---|
 | Danh mục sản phẩm (`products`) | **65 SKU** | 6 ngành hàng công nghệ, đầy đủ `cost_components` & `inventory` |
 | Nhà cung cấp (`suppliers`) | **5** | Kèm báo giá nhập ưu tiên (`supplier_products`) |
-| Kênh bán (`sales_channels`) & Mapping (`channel_products`) | **4 kênh / 195 mapping** | Shopee, Lazada, Website / Other, TikTok Shop |
+| Kênh bán (`sales_channels`) & Mapping (`channel_products`) | **4 kênh / 260 mapping** | Shopee, Lazada, Website / Other, TikTok Shop (đủ 65 SKU/kênh) |
 | Giao dịch bán hàng lịch sử (`sales_records`) | **34.149** | Làm sạch từ UCI / E-commerce Retail, đồng bộ vào `vw_bi_sales_profitability` |
-| Dữ liệu giá đối thủ thật (`competitor_prices`) | **45.462** | Phủ **65/65 SKU** từ **1.245** đối thủ across 4 kênh |
+| Dữ liệu giá đối thủ thật (`competitor_prices`) | **45.462** | Phủ **65/65 SKU** từ **1.266** đối thủ/shop across 4 kênh |
 | Chuỗi lịch sử giá thị trường (`competitor_price_history`) | **61.948** | Đồng bộ đầy đủ qua `vw_bi_competitor_price_history` |
 
 ### 1.2. Phân bố dữ liệu thị trường thật theo sàn sau chuẩn hóa (`process_market_data.py`)
@@ -30,11 +30,11 @@
 | **LAZADA** (`lazada_direct_pdp`) | **40** *(7 outlier · 0 sale ảo)* | **0** | **5** | **45** *(32/65 SKU)* |
 | **Tổng cộng** | **4.249** *(65/65 SKU)* | **92** | **41.121** *(0 outlier giả)* | **45.462** |
 
-### 1.3. Kết quả đối chiếu mô hình AI (`model_runs` — Time-based Split 80/20)
+### 1.3. Kết quả đối chiếu mô hình AI (`model_runs` `v2.0.0` — Causal Per-SKU Features, Time-based Split 80/20)
 | Mô hình | Thuật toán | Tập huấn luyện (`train`) | Tập kiểm thử (`test`) | MAE | RMSE |
 |---|---|---:|---:|---:|---:|
-| **DemandLinearBaseline** | `LINEAR_REGRESSION` | 27.319 | 6.830 | **26,5889** | 50,6344 |
-| **DemandXGBoost** | `XGBOOST` | 27.319 | 6.830 | 28,3257 | **49,3249** |
+| **DemandLinearBaseline** | `LINEAR_REGRESSION` | 27.319 | 6.830 | 24,2183 | 47,1000 |
+| **DemandXGBoost** | `XGBOOST` | 27.319 | 6.830 | **17,1832** *(giảm ~29,0%)* | **39,3946** *(giảm ~16,4%)* |
 
 ### 1.4. Kết quả định giá, phê duyệt & đồng bộ đa kênh
 - **Đề xuất giá (`price_recommendations` / `vw_bi_pricing_strategy_performance`):** **32** đề xuất (`SHOPEE`: 14 · `WEBSITE`: 12 · `LAZADA`: 6).
@@ -58,13 +58,15 @@
    - Lọc theo trạng thái `AUTO_MATCHED` (`4.249` bản ghi khớp **65/65 SKU**), `NEEDS_REVIEW` (chỉ còn `92` bản ghi gần khớp do đã tách `41.121` bản ghi ngoài danh mục sang `REJECTED`).
    - Minh họa cờ **Sale ảo $\ge 50\%$** (`fake_sale_warning`) và **Ngoại lệ giá (`is_outlier`)** khi giá đối thủ lệch khỏi dải `[0,55; 1,65] × trung vị SKU`.
 
-### Phút 2:30 – 4:30 | Luồng Smart Pricing AI → Phê duyệt RBAC → Simulator Sync
-1. Vào **Chạy định giá** (`/pricing/run`):
+### Phút 2:30 – 4:30 | Luồng Smart Pricing AI → What-If Digital Twin → Phê duyệt RBAC → Simulator Sync
+1. Mở **Mô hình AI & What-If** (`/pricing/ai-lab`):
+   - Trình bày bảng đối chiếu **`DemandXGBoost` (`MAE = 17,1832 · RMSE = 39,3946`)** vượt trội **`DemandLinearBaseline` (`MAE = 24,2183 · RMSE = 47,1000`)** trên tập kiểm thử theo thời gian (`9` đặc trưng causal theo từng SKU/kênh), biểu đồ **Digital Twin What-If** (điều chỉnh độ co giãn giá & tìm giá tối ưu lợi nhuận), và bảng **Closed-Loop**.
+2. Vào **Chạy định giá** (`/pricing/run`):
    - Chọn 1 SKU (ví dụ `LOGI-M331` hoặc `SONY-CH520`) và chọn kênh **Lazada** hoặc **Shopee**.
-   - Bấm **Xem trước đầu vào** để trình bày cách hệ thống tính tự động **giá sàn $P_{\min} = \frac{\text{Unit Cost}}{1 - f - m_{\min}}$**, lấy trung vị đối thủ thật cùng kênh và dự báo nhu cầu từ **XGBoost**.
+   - Bấm **Xem trước đầu vào** để trình bày cách hệ thống tính tự động **giá sàn $P_{\min} = \frac{\text{Unit Cost}}{1 - f - m_{\min}}$**, lấy trung vị đối thủ thật cùng kênh (đã lọc bỏ `outlier`, `sale ảo` & `NEEDS_REVIEW`) và dự báo nhu cầu từ **XGBoost**.
    - Chạy chế độ **`ML_ASSISTED`**, xem phần giải thích (4 chốt chặn an toàn + biên lợi nhuận kỳ vọng) và bấm **Gửi duyệt** (`PENDING_APPROVAL`).
-2. Đăng xuất `analyst@erp.demo` → đăng nhập **`manager@erp.demo`** / **`demo1234`** (minh họa kiểm soát **RBAC**: người đề xuất không tự duyệt):
-   - Vào **Đề xuất giá** (`/pricing/recommendations`), mở đề xuất vừa tạo, bấm **Duyệt đề xuất** → kích hoạt tác vụ đồng bộ nền.
+3. Đăng xuất `analyst@erp.demo` → đăng nhập **`manager@erp.demo`** / **`demo1234`** (minh họa kiểm soát **RBAC**: người đề xuất không tự duyệt):
+   - Vào **Đề xuất giá** (`/pricing/recommendations`), mở đề xuất vừa tạo, bấm **Duyệt đề xuất** (có thể điều chỉnh giá $\ge P_{\min}$) → kích hoạt tác vụ đồng bộ nền.
    - Chuyển sang **Lịch sử thực thi** (`/automation/runs`) để xem log **`SIMULATED` / `Thành công`** trên cả **Shopee, Lazada, Website** cùng **Nhật ký hoạt động** (`/settings/audit-logs`).
 
 ### Phút 4:30 – 6:30 | Phân tích kinh doanh trên 3 Dashboard Apache Superset BI nhúng
@@ -80,4 +82,4 @@
 - [x] **ERP & RBAC:** Đủ 5 vai trò phân quyền, ràng buộc khóa ngoại 18 bảng PostgreSQL + Alembic `0001`→`0005`.
 - [x] **Rule Engine & AI:** Kiểm soát giá sàn $P_{\min}$, chặn dưới giá hòa vốn, ghi nhận `MAE`/`RMSE` (`LinearRegression` vs `XGBoost`) vào `model_runs`.
 - [x] **Phê duyệt & Kiểm toán:** Tách quyền Đề xuất / Phê duyệt, lưu đầy đủ `price_approvals`, `price_sync_logs`, `audit_logs`.
-- [x] **Kiểm thử tự động:** Backend `ruff check` sạch + **`125 passed`** (`pytest -q`); Frontend `tsc --noEmit` + `vite build` pass (`2.052` modules); E2E trình duyệt + 3 dashboard Superset BI verified.
+- [x] **Kiểm thử tự động:** Backend `ruff check` sạch + **`129 passed`** (`pytest -q`); Frontend `tsc --noEmit` + **`11 passed` Vitest** + `vite build` pass (`2.053` modules); E2E trình duyệt + 3 dashboard Superset BI verified.

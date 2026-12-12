@@ -34,7 +34,7 @@ def evaluate_model(
 ) -> dict[str, float]:
     """Fit a regression model and compute MAE and RMSE on the hold-out test split."""
     model.fit(X_train, y_train)  # type: ignore[attr-defined]
-    pred = model.predict(X_test)  # type: ignore[attr-defined]
+    pred = np.clip(model.predict(X_test), 0.0, None)  # type: ignore[attr-defined]
     return {
         "mae": float(mean_absolute_error(y_test, pred)),
         "rmse": float(np.sqrt(mean_squared_error(y_test, pred))),
@@ -48,7 +48,7 @@ def run_model_comparison(
     *,
     split_idx: int | None = None,
     feature_columns: list[str] | None = None,
-    model_version: str = "v1.0.0",
+    model_version: str = "v2.0.0",
     actor: str | None = None,
 ) -> list[ModelRun]:
     """Compare LinearRegression vs XGBoost with a chronological split and persist ModelRun rows."""
@@ -83,9 +83,13 @@ def run_model_comparison(
             "DemandXGBoost",
             "XGBOOST",
             XGBRegressor(
-                n_estimators=100,
-                max_depth=3,
-                learning_rate=0.1,
+                n_estimators=150,
+                max_depth=4,
+                learning_rate=0.05,
+                min_child_weight=5,
+                subsample=0.85,
+                colsample_bytree=0.85,
+                reg_lambda=2.0,
                 objective="reg:squarederror",
                 random_state=42,
             ),
@@ -136,7 +140,7 @@ def train_and_log_from_sales_records(
     actor: str | None = None,
 ) -> list[ModelRun]:
     """Query SalesRecord history, build chronological features, and log ModelRun comparison."""
-    stmt = select(SalesRecord).order_by(SalesRecord.order_date.asc())
+    stmt = select(SalesRecord).order_by(SalesRecord.order_date.asc(), SalesRecord.id.asc())
     if product_id is not None:
         stmt = stmt.where(SalesRecord.product_id == product_id)
     if channel_id is not None:

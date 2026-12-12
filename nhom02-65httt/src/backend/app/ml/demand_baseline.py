@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import timedelta
 from typing import Any
 
 import numpy as np
@@ -45,18 +46,35 @@ def forecast_demand_ml(
     if len(y) < min_samples:
         return None
 
-    mean_price = float(np.mean(X[:, 1])) if np.mean(X[:, 1]) > 0 else max(target_price, 1.0)
-    rolling_3d = float(np.mean(y[-3:]))
+    mean_price = float(np.mean(X[:, 0])) if np.mean(X[:, 0]) > 0 else max(target_price, 1.0)
+    rolling_7d = float(np.mean(y[-min(7, len(y)) :]))
+    rolling_30d = float(np.mean(y[-min(30, len(y)) :]))
+    last_qty = float(y[-1])
     last_date = getattr(records[-1], "order_date", None)
-    next_dow = float((last_date.weekday() + 1) % 7) if hasattr(last_date, "weekday") else 0.0
+    if last_date is not None and hasattr(last_date, "weekday"):
+        next_date = last_date + timedelta(days=1)
+        next_dow = float(next_date.weekday())
+        next_month = float(next_date.month)
+        next_weekend = 1.0 if next_date.weekday() >= 5 else 0.0
+        next_double = 1.0 if next_date.day == next_date.month else 0.0
+    else:
+        next_dow = 0.0
+        next_month = 1.0
+        next_weekend = 0.0
+        next_double = 0.0
+
     next_x = np.array(
         [
             [
-                float(len(records)),
                 float(target_price),
                 float(target_price) / mean_price,
-                rolling_3d,
+                rolling_7d,
+                rolling_30d,
+                last_qty,
                 next_dow,
+                next_month,
+                next_weekend,
+                next_double,
             ]
         ],
         dtype=float,
@@ -66,9 +84,13 @@ def forecast_demand_ml(
         from xgboost import XGBRegressor
 
         xgb = XGBRegressor(
-            n_estimators=50,
-            max_depth=3,
-            learning_rate=0.1,
+            n_estimators=150,
+            max_depth=4,
+            learning_rate=0.05,
+            min_child_weight=5,
+            subsample=0.85,
+            colsample_bytree=0.85,
+            reg_lambda=2.0,
             objective="reg:squarederror",
             random_state=42,
         )

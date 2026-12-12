@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Cable, Link2, Loader2, Radio, Search, ShieldAlert } from 'lucide-react';
+import { Cable, Link2, Loader2, Pencil, Plus, Radio, Search, ShieldAlert } from 'lucide-react';
+import { useAuth } from '@/auth/AuthContext';
 import {
   Button,
   Card,
@@ -7,24 +8,29 @@ import {
   CardHeader,
   DemoBadge,
   ErrorState,
+  Field,
   Input,
   LoadingState,
   PageHeader,
   Select,
   StatusPill,
 } from '@/components/ui/primitives';
+import { Modal } from '@/components/ui/Modal';
 import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
 import { useAsync } from '@/hooks/useAsync';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
+  createChannelListing,
   listChannelListings,
   listChannels,
+  listProducts,
   testChannelConnection,
+  updateChannelListing,
   type ConnectionTest,
 } from '@/mocks/api';
 import { dateTime, money, percent, quantity } from '@/lib/format';
 import { connectionStatus, mappingSyncStatus } from '@/lib/status';
-import type { Channel, ChannelListing } from '@/types/domain';
+import type { Channel, ChannelListing, MappingSyncStatus } from '@/types/domain';
 
 function ChannelCard({
   channel,
@@ -89,6 +95,8 @@ function ChannelCard({
 }
 
 export function ChannelsPage() {
+  const { has } = useAuth();
+  const canWrite = has('channel.write');
   const [tests, setTests] = useState<Record<string, ConnectionTest>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
@@ -98,6 +106,16 @@ export function ChannelsPage() {
   const [syncStatus, setSyncStatus] = useState('');
   const [page, setPage] = useState(1);
   const q = useDebouncedValue(term);
+
+  const [modalMode, setModalMode] = useState<'new' | ChannelListing | null>(null);
+  const [formProdId, setFormProdId] = useState('');
+  const [formChanId, setFormChanId] = useState('');
+  const [formExtId, setFormExtId] = useState('');
+  const [formExtSku, setFormExtSku] = useState('');
+  const [formPrice, setFormPrice] = useState('500000');
+  const [formSync, setFormSync] = useState<MappingSyncStatus>('PENDING');
+  const [saving, setSaving] = useState(false);
+  const [formErr, setFormErr] = useState<string | null>(null);
 
   const { data, loading, error, reload } = useAsync(
     () =>
@@ -110,9 +128,71 @@ export function ChannelsPage() {
           page,
           pageSize: 10,
         }),
-      ]).then(([channels, listings]) => ({ channels, listings })),
+        listProducts({ pageSize: 100 }),
+      ]).then(([channels, listings, products]) => ({
+        channels,
+        listings,
+        products: products.data,
+      })),
     [q, listingChannel, syncStatus, page],
   );
+
+  function openNewListing() {
+    setFormErr(null);
+    const firstProd = data?.products[0];
+    setFormProdId(firstProd?.id ?? '');
+    setFormChanId(data?.channels[0]?.id ?? '');
+    setFormExtId('');
+    setFormExtSku(firstProd?.skuCode ?? '');
+    setFormPrice(String(firstProd?.currentPrice ?? 500000));
+    setFormSync('PENDING');
+    setModalMode('new');
+  }
+
+  function openEditListing(l: ChannelListing) {
+    setFormErr(null);
+    setFormProdId(l.skuId);
+    setFormChanId(l.channelId);
+    setFormExtId(l.externalListingId);
+    setFormExtSku(l.externalSku);
+    setFormPrice(String(l.currentPrice));
+    setFormSync(l.syncStatus);
+    setModalMode(l);
+  }
+
+  async function onSaveListing() {
+    if (!formExtId.trim() || !formExtSku.trim() || !(Number(formPrice) > 0)) {
+      setFormErr('Vui lòng nhập đầy đủ Listing ID, SKU sàn và giá hợp lệ.');
+      return;
+    }
+    setSaving(true);
+    setFormErr(null);
+    try {
+      if (modalMode === 'new') {
+        await createChannelListing({
+          productId: formProdId,
+          channelId: formChanId,
+          externalListingId: formExtId.trim(),
+          externalSku: formExtSku.trim(),
+          currentPrice: Number(formPrice),
+          syncStatus: formSync,
+        });
+      } else if (modalMode) {
+        await updateChannelListing(modalMode.id, {
+          externalListingId: formExtId.trim(),
+          externalSku: formExtSku.trim(),
+          currentPrice: Number(formPrice),
+          syncStatus: formSync,
+        });
+      }
+      setModalMode(null);
+      reload();
+    } catch (e) {
+      setFormErr(e instanceof Error ? e.message : 'Không lưu được mapping kênh.');
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function onTest(channelId: string) {
     setBusyId(channelId);
@@ -162,6 +242,20 @@ export function ChannelsPage() {
       align: 'right',
       render: (l) => <span className="tnum text-muted">{dateTime(l.lastSyncedAt)}</span>,
     },
+    ...(canWrite
+      ? [
+          {
+            key: 'actions',
+            header: '',
+            align: 'right' as const,
+            render: (l: ChannelListing) => (
+              <Button variant="ghost" size="sm" onClick={() => openEditListing(l)}>
+                <Pencil className="size-3.5" aria-hidden="true" /> Sửa
+              </Button>
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -211,7 +305,18 @@ export function ChannelsPage() {
             <CardHeader
               title="Mapping listing"
               subtitle="SKU nội bộ ↔ listing ID trên sàn · trạng thái đồng bộ"
-              action={<Link2 className="size-4 text-muted" aria-hidden="true" />}
+              action={
+                <div className="flex items-center gap-2">
+                  {canWrite ? (
+                    <Button variant="primary" size="sm" onClick={openNewListing}>
+                      <Plus className="size-3.5" aria-hidden="true" />
+                      Thêm mapping
+                    </Button>
+                  ) : (
+                    <Link2 className="size-4 text-muted" aria-hidden="true" />
+                  )}
+                </div>
+              }
             />
             <div className="flex flex-col gap-3 border-b border-border p-4 lg:flex-row lg:items-center">
               <div className="relative flex-1">
@@ -288,6 +393,63 @@ export function ChannelsPage() {
               </p>
             ) : null}
           </Card>
+
+          <Modal
+            open={modalMode !== null}
+            title={modalMode === 'new' ? 'Thêm mapping SKU ↔ Kênh bán' : `Cập nhật mapping ${modalMode?.skuCode ?? ''}`}
+            onClose={() => setModalMode(null)}
+            footer={
+              <>
+                <Button variant="secondary" size="sm" onClick={() => setModalMode(null)}>
+                  Huỷ
+                </Button>
+                <Button variant="primary" size="sm" onClick={onSaveListing} disabled={saving}>
+                  {saving ? 'Đang lưu…' : 'Lưu mapping'}
+                </Button>
+              </>
+            }
+          >
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {modalMode === 'new' ? (
+                <>
+                  <Field label="Sản phẩm (SKU) *" htmlFor="map-prod">
+                    <Select id="map-prod" value={formProdId} onChange={(e) => setFormProdId(e.target.value)}>
+                      {data.products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.skuCode} · {p.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label="Kênh bán *" htmlFor="map-chan">
+                    <Select id="map-chan" value={formChanId} onChange={(e) => setFormChanId(e.target.value)}>
+                      {data.channels.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </Select>
+                  </Field>
+                </>
+              ) : null}
+              <Field label="Listing ID trên sàn *" htmlFor="map-ext-id">
+                <Input id="map-ext-id" value={formExtId} onChange={(e) => setFormExtId(e.target.value)} placeholder="WEB-SKU-01" />
+              </Field>
+              <Field label="SKU sàn *" htmlFor="map-ext-sku">
+                <Input id="map-ext-sku" value={formExtSku} onChange={(e) => setFormExtSku(e.target.value)} placeholder="SKU-WEB" />
+              </Field>
+              <Field label="Giá bán trên kênh (₫) *" htmlFor="map-price">
+                <Input id="map-price" type="number" min={1000} value={formPrice} onChange={(e) => setFormPrice(e.target.value)} />
+              </Field>
+              <Field label="Trạng thái đồng bộ" htmlFor="map-sync">
+                <Select id="map-sync" value={formSync} onChange={(e) => setFormSync(e.target.value as MappingSyncStatus)}>
+                  <option value="SYNCED">Đã đồng bộ</option>
+                  <option value="PENDING">Chờ đồng bộ</option>
+                  <option value="ERROR">Lỗi đồng bộ</option>
+                  <option value="NOT_MAPPED">Chưa map</option>
+                </Select>
+              </Field>
+              {formErr ? <p className="sm:col-span-2 text-xs text-danger" role="alert">{formErr}</p> : null}
+            </div>
+          </Modal>
         </>
       )}
     </>

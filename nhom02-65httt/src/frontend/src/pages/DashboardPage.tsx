@@ -296,7 +296,7 @@ export function DashboardPage() {
               id="dashboard-window"
               value={windowDays}
               onChange={(e) => setWindowDays(e.target.value as '7' | '14')}
-              className="h-8 w-40"
+              className="h-8 w-44 shrink-0 whitespace-nowrap"
             >
               <option value="7">7 ngày gần nhất</option>
               <option value="14">14 ngày gần nhất</option>

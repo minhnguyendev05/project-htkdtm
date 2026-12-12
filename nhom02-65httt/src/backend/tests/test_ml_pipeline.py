@@ -220,3 +220,24 @@ def test_ml_assisted_run_enforces_margin_guard_and_reports_rule_conflicts(
     assert engine_meta["mlPredictedDemand"] is not None
     assert len(engine_meta["ruleConflicts"]) == 1
     assert engine_meta["ruleConflicts"][0]["code"] == "RULE_PRIORITY_CONFLICT"
+
+
+def test_build_sales_features_is_causal_per_sku(db_session: Session) -> None:
+    from app.ml.preprocessing import FEATURE_COLUMNS, build_sales_features
+
+    shopee, _, product = _seed_sales_history(db_session, days=8)
+    records = (
+        db_session.query(SalesRecord)
+        .filter_by(product_id=product.id, channel_id=shopee.id)
+        .order_by(SalesRecord.order_date.asc(), SalesRecord.id.asc())
+        .all()
+    )
+    X, y = build_sales_features(records)
+    assert X.shape == (8, len(FEATURE_COLUMNS))
+    assert len(y) == 8
+    # First row has zero prior history (causal, no future leakage)
+    assert X[0, 2] == 0.0
+    assert X[0, 4] == 0.0
+    # Second row uses first row's quantity as last_qty and rolling_7d_qty
+    assert X[1, 4] == y[0]
+    assert X[1, 2] == y[0]

@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Iterable, Sequence
 from typing import Any
 
 import numpy as np
 
 FEATURE_COLUMNS: list[str] = [
-    "day_idx",
     "unit_price",
-    "price_ratio_vs_mean",
-    "rolling_3d_qty",
+    "price_ratio_vs_sku_mean",
+    "rolling_7d_qty",
+    "rolling_30d_qty",
+    "last_qty",
     "day_of_week",
+    "month",
+    "is_weekend",
+    "is_double_day",
 ]
 
 
@@ -44,34 +49,69 @@ def compute_pmin(cost: float, fee_rate: float = 0.05, margin: float = 0.1) -> fl
 
 
 def build_sales_features(records: Sequence[Any]) -> tuple[np.ndarray, np.ndarray]:
-    """Build (X, y) feature matrix from chronological SalesRecord-like objects.
+    """Build strictly causal (X, y) features per (product_id, channel_id).
 
     Each record must expose ``unit_price``, ``quantity``, and ``order_date``.
     """
     if not records:
         return np.empty((0, len(FEATURE_COLUMNS)), dtype=float), np.empty((0,), dtype=float)
 
-    prices = [float(r.unit_price) for r in records]
-    quantities = [float(max(0, r.quantity)) for r in records]
-    mean_price = sum(prices) / len(prices) if prices else 1.0
-    if mean_price <= 0:
-        mean_price = 1.0
+    sku_price_sum: dict[tuple[Any, Any], float] = {}
+    sku_price_cnt: dict[tuple[Any, Any], int] = {}
+    sku_hist_7: dict[tuple[Any, Any], deque[float]] = {}
+    sku_hist_30: dict[tuple[Any, Any], deque[float]] = {}
 
     rows: list[list[float]] = []
-    for idx, rec in enumerate(records):
-        window_start = max(0, idx - 3)
-        prev_slice = quantities[window_start:idx]
-        rolling_3d = sum(prev_slice) / len(prev_slice) if prev_slice else quantities[idx]
-        dow = float(rec.order_date.weekday()) if hasattr(rec.order_date, "weekday") else 0.0
-        unit_price = prices[idx]
+    quantities: list[float] = []
+    for rec in records:
+        key = (getattr(rec, "product_id", None), getattr(rec, "channel_id", None))
+        unit_price = float(rec.unit_price)
+        qty = float(max(0, rec.quantity))
+
+        ps = sku_price_sum.get(key, 0.0)
+        pc = sku_price_cnt.get(key, 0)
+        mean_p = (ps / pc) if pc > 0 else max(unit_price, 1.0)
+        if mean_p <= 0:
+            mean_p = 1.0
+
+        h7 = sku_hist_7.get(key)
+        h30 = sku_hist_30.get(key)
+        r7 = (sum(h7) / len(h7)) if h7 else 0.0
+        r30 = (sum(h30) / len(h30)) if h30 else 0.0
+        last_q = h7[-1] if h7 else 0.0
+
+        dt = getattr(rec, "order_date", None)
+        dow = float(dt.weekday()) if hasattr(dt, "weekday") else 0.0
+        month = float(dt.month) if hasattr(dt, "month") else 1.0
+        is_weekend = 1.0 if (hasattr(dt, "weekday") and dt.weekday() >= 5) else 0.0
+        is_double_day = (
+            1.0 if (hasattr(dt, "day") and hasattr(dt, "month") and dt.day == dt.month) else 0.0
+        )
+
         rows.append(
             [
-                float(idx),
                 unit_price,
-                unit_price / mean_price,
-                rolling_3d,
+                unit_price / mean_p,
+                r7,
+                r30,
+                last_q,
                 dow,
+                month,
+                is_weekend,
+                is_double_day,
             ]
         )
+        quantities.append(qty)
+
+        sku_price_sum[key] = ps + unit_price
+        sku_price_cnt[key] = pc + 1
+        if h7 is None:
+            h7 = deque(maxlen=7)
+            sku_hist_7[key] = h7
+        if h30 is None:
+            h30 = deque(maxlen=30)
+            sku_hist_30[key] = h30
+        h7.append(qty)
+        h30.append(qty)
 
     return np.asarray(rows, dtype=float), np.asarray(quantities, dtype=float)

@@ -1,26 +1,31 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Download, Plus, Search, Upload } from 'lucide-react';
+import { Download, Plus, Search } from 'lucide-react';
+import { useAuth } from '@/auth/AuthContext';
 import {
   Button,
   Card,
   DemoBadge,
   ErrorState,
+  Field,
   Input,
   LoadingState,
   PageHeader,
   Select,
   StatusPill,
 } from '@/components/ui/primitives';
+import { Modal } from '@/components/ui/Modal';
 import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
 import { useAsync } from '@/hooks/useAsync';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
-import { listCategories, listProducts, listSuppliers } from '@/mocks/api';
+import { createProduct, listCategories, listProducts, listSuppliers } from '@/mocks/api';
 import { downloadCsv } from '@/lib/csv';
 import { dateTime, money, quantity } from '@/lib/format';
 import type { Product } from '@/types/domain';
 
 export function ProductsPage() {
+  const { has } = useAuth();
+  const canWrite = has('product.write');
   const [searchParams] = useSearchParams();
   const urlQuery = searchParams.get('q') ?? '';
   const [term, setTerm] = useState(urlQuery);
@@ -29,6 +34,21 @@ export function ProductsPage() {
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
   const q = useDebouncedValue(term);
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formErr, setFormErr] = useState<string | null>(null);
+  const [skuCode, setSkuCode] = useState('');
+  const [prodName, setProdName] = useState('');
+  const [brand, setBrand] = useState('');
+  const [modelCode, setModelCode] = useState('');
+  const [newCatId, setNewCatId] = useState('');
+  const [newSupId, setNewSupId] = useState('');
+  const [price, setPrice] = useState('500000');
+  const [purchaseCost, setPurchaseCost] = useState('320000');
+  const [inboundCost, setInboundCost] = useState('5000');
+  const [packagingCost, setPackagingCost] = useState('3000');
+  const [onHandQty, setOnHandQty] = useState('50');
 
   useEffect(() => {
     setTerm(urlQuery);
@@ -145,6 +165,52 @@ export function ProductsPage() {
     );
   }
 
+  function openCreate() {
+    setFormErr(null);
+    setSkuCode('');
+    setProdName('');
+    setBrand('');
+    setModelCode('');
+    setNewCatId(data?.categories[0]?.id ?? '');
+    setNewSupId(data?.suppliers[0]?.id ?? '');
+    setPrice('500000');
+    setPurchaseCost('320000');
+    setInboundCost('5000');
+    setPackagingCost('3000');
+    setOnHandQty('50');
+    setCreateOpen(true);
+  }
+
+  async function onCreateSubmit() {
+    if (!skuCode.trim() || !prodName.trim() || !newCatId) {
+      setFormErr('Vui lòng nhập mã SKU, tên sản phẩm và danh mục.');
+      return;
+    }
+    setSaving(true);
+    setFormErr(null);
+    try {
+      await createProduct({
+        skuCode: skuCode.trim().toUpperCase(),
+        name: prodName.trim(),
+        brand: brand.trim() || null,
+        modelCode: modelCode.trim() || null,
+        categoryId: newCatId,
+        primarySupplierId: newSupId || null,
+        currentPrice: Number(price),
+        purchaseCost: Number(purchaseCost) || 0,
+        inboundCost: Number(inboundCost) || 0,
+        packagingCost: Number(packagingCost) || 0,
+        onHandQty: Number(onHandQty) || 0,
+      });
+      setCreateOpen(false);
+      reload();
+    } catch (err) {
+      setFormErr(err instanceof Error ? err.message : 'Không tạo được sản phẩm.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <>
       <PageHeader
@@ -162,24 +228,12 @@ export function ProductsPage() {
               <Download className="size-4" aria-hidden="true" />
               Xuất CSV
             </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled
-              title="Chưa khả dụng trong bản demo — cần API import"
-            >
-              <Upload className="size-4" aria-hidden="true" />
-              Import CSV
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled
-              title="Chưa khả dụng trong bản demo — cần API tạo sản phẩm"
-            >
-              <Plus className="size-4" aria-hidden="true" />
-              Tạo sản phẩm
-            </Button>
+            {canWrite ? (
+              <Button variant="primary" size="sm" onClick={openCreate} disabled={!data}>
+                <Plus className="size-4" aria-hidden="true" />
+                Tạo sản phẩm
+              </Button>
+            ) : null}
           </>
         }
       />
@@ -278,6 +332,73 @@ export function ProductsPage() {
         Tổng {data ? quantity(data.products.meta.total) : '—'} SKU · giá vốn và giá bán hiển thị
         theo VND.
       </p>
+
+      <Modal
+        open={createOpen}
+        title="Tạo sản phẩm (SKU mới)"
+        description="Khởi tạo SKU chuẩn kèm cấu trúc giá vốn và tồn kho ban đầu."
+        onClose={() => setCreateOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setCreateOpen(false)}>
+              Huỷ
+            </Button>
+            <Button variant="primary" size="sm" onClick={onCreateSubmit} disabled={saving}>
+              {saving ? 'Đang tạo…' : 'Lưu sản phẩm'}
+            </Button>
+          </>
+        }
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Mã SKU *" htmlFor="new-sku">
+            <Input id="new-sku" value={skuCode} onChange={(e) => setSkuCode(e.target.value)} placeholder="VD: LOGI-G304-BLK" />
+          </Field>
+          <Field label="Thương hiệu" htmlFor="new-brand">
+            <Input id="new-brand" value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="Logitech" />
+          </Field>
+          <div className="sm:col-span-2">
+            <Field label="Tên sản phẩm *" htmlFor="new-name">
+              <Input id="new-name" value={prodName} onChange={(e) => setProdName(e.target.value)} placeholder="Chuột không dây Logitech G304" />
+            </Field>
+          </div>
+          <Field label="Danh mục *" htmlFor="new-cat">
+            <Select id="new-cat" value={newCatId} onChange={(e) => setNewCatId(e.target.value)}>
+              {(data?.categories ?? []).map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Nhà cung cấp chính" htmlFor="new-sup">
+            <Select id="new-sup" value={newSupId} onChange={(e) => setNewSupId(e.target.value)}>
+              <option value="">— Chưa gắn —</option>
+              {(data?.suppliers ?? []).map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Mã model (hỗ trợ khớp crawler)" htmlFor="new-model">
+            <Input id="new-model" value={modelCode} onChange={(e) => setModelCode(e.target.value)} placeholder="G304" />
+          </Field>
+          <Field label="Giá bán hiện tại (₫) *" htmlFor="new-price">
+            <Input id="new-price" type="number" min={1000} value={price} onChange={(e) => setPrice(e.target.value)} />
+          </Field>
+          <Field label="Giá nhập (₫)" htmlFor="new-cost">
+            <Input id="new-cost" type="number" min={0} value={purchaseCost} onChange={(e) => setPurchaseCost(e.target.value)} />
+          </Field>
+          <Field label="Vận chuyển đầu vào (₫)" htmlFor="new-inb">
+            <Input id="new-inb" type="number" min={0} value={inboundCost} onChange={(e) => setInboundCost(e.target.value)} />
+          </Field>
+          <Field label="Đóng gói (₫)" htmlFor="new-pkg">
+            <Input id="new-pkg" type="number" min={0} value={packagingCost} onChange={(e) => setPackagingCost(e.target.value)} />
+          </Field>
+          <Field label="Tồn kho đầu kỳ" htmlFor="new-stock">
+            <Input id="new-stock" type="number" min={0} value={onHandQty} onChange={(e) => setOnHandQty(e.target.value)} />
+          </Field>
+          {formErr ? (
+            <p className="sm:col-span-2 text-xs text-danger" role="alert">{formErr}</p>
+          ) : null}
+        </div>
+      </Modal>
     </>
   );
 }

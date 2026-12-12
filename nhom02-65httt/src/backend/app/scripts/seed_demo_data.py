@@ -133,8 +133,13 @@ def _seed_products_and_channels(
     market_anchors: dict[str, int],
 ) -> tuple[dict[str, Product], dict[str, SalesChannel], int]:
     channels = {ch.code: ch for ch in db.scalars(select(SalesChannel)).all()}
-    target_channel_codes = ("SHOPEE", "LAZADA", "TIKTOK_SHOP")
-    channel_price_factor = {"SHOPEE": 1.00, "LAZADA": 1.02, "TIKTOK_SHOP": 0.99}
+    target_channel_codes = ("SHOPEE", "LAZADA", "TIKTOK_SHOP", "WEBSITE")
+    channel_price_factor = {
+        "SHOPEE": 1.00,
+        "LAZADA": 1.02,
+        "TIKTOK_SHOP": 0.99,
+        "WEBSITE": 0.98,
+    }
 
     prod_map: dict[str, Product] = {}
     created_products = 0

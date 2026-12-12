@@ -15,8 +15,6 @@ Thư mục mã nguồn, tài liệu và báo cáo của nhóm `nhom02-65httt`.
 
 React + Vite + Tailwind, FastAPI, PostgreSQL, Redis, Celery, Scikit-learn/XGBoost, Apache Superset, Docker Compose.
 
-Hướng dẫn cài đặt và khởi chạy sẽ được bổ sung cùng mã nguồn của nhóm.
-
 ## Mục tiêu và phạm vi dự án
 
 - Quản lý danh mục, sản phẩm, nhà cung cấp, tồn kho và kênh bán.
@@ -67,7 +65,7 @@ Xem kịch bản trình bày bảo vệ chi tiết 5–7 phút và bảng số l
 
 1. Đăng nhập `analyst@erp.demo` trên Web (`5173`) → xem **Tổng quan** (KPI doanh thu `~1.002 tỷ ₫`, lợi nhuận ròng `~152 tỷ ₫`, chuyển tab **Apache Superset BI (Toàn khung)** để trình chiếu trực tiếp 3 dashboard: `1. Lợi nhuận & Biên`, `2. Đối thủ & Lịch sử giá`, `3. Hiệu quả định giá`).
 2. Vào **Sản phẩm / SKU** (`65` SKU) và **Dữ liệu thu thập** (`45.462` bản ghi đa sàn: **Shopee 22.781 · Website 21.585 · Tiki 1.051 · Lazada 45**, lọc `AUTO_MATCHED`, `NEEDS_REVIEW`, cảnh báo sale ảo $\ge 50\%$ và outlier giá).
-3. Vào **Chạy định giá** → chọn SKU + kênh (`Shopee`, `Lazada`, `Website / Other`) → kiểm tra **Xem trước đầu vào** → chạy chế độ `ML_ASSISTED` hoặc `RULE_BASED` → xem giải thích (`Pmin`, 4 chốt chặn) & gửi duyệt (`PENDING_APPROVAL`).
+3. Vào **Mô hình AI & What-If** (`/pricing/ai-lab`) để xem đối chiếu `DemandXGBoost` (`MAE = 17.18 · RMSE = 39.39`) vs `DemandLinearBaseline` (`MAE = 24.22 · RMSE = 47.10`) và mô phỏng **Digital Twin What-If**; sau đó vào **Chạy định giá** (`/pricing/run`) chọn SKU + kênh (`Shopee`, `Lazada`, `Website / Other`) → kiểm tra **Xem trước đầu vào** → chạy chế độ `ML_ASSISTED` hoặc `RULE_BASED` → xem giải thích (`Pmin`, 4 chốt chặn) & gửi duyệt (`PENDING_APPROVAL`).
 4. Đăng nhập `manager@erp.demo` → vào **Đề xuất giá** → mở chi tiết đề xuất → bấm **Duyệt đề xuất** → kiểm tra **Lịch sử thực thi** (`SUCCEEDED`, `SIMULATED` trên Shopee/Lazada/Website) và **Nhật ký hoạt động**.
 5. Khi cần làm mới dữ liệu thị trường & chuẩn hóa lại DB:
    - Kéo toàn bộ public API + 28 cửa hàng/sàn (`CellphoneS`, `VNShop`, `Phong Vũ`, `UGREEN`, `Tin Học Ngôi Sao`, `Lazada Direct PDP`, `LichSuGia`...):

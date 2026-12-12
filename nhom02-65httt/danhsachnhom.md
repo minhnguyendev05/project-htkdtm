@@ -53,8 +53,8 @@ nhom02-65httt/
 1. Bước 1: Tại `nhom02-65httt/`, sao chép `.env.example` thành `.env` và cấu hình tham số PostgreSQL, Redis, `JWT_SECRET_KEY`, `SEED_DEFAULT_PASSWORD`.
 2. Bước 2: Khởi chạy hạ tầng và backend bằng Docker Compose:
    `docker compose up -d --build postgres redis backend celery_worker celery_beat`
-3. Bước 3: Nạp dữ liệu khởi tạo tài khoản và kênh bán mặc định:
-   `docker compose exec backend python -m app.scripts.seed_users`
+3. Bước 3: Tự động migrate & nạp đầy đủ dữ liệu thật và tài khoản mẫu (nếu chạy thủ công ngoài entrypoint):
+   `docker compose exec backend python -m app.scripts.seed_demo_data`
 4. Bước 4: Xem chi tiết quy trình phát triển và chạy local trong `CONTRIBUTING.md` và `src/backend/README.md`.
 
 ---

@@ -1,27 +1,116 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Pause, Play, Plus, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Pause, Pencil, Play, Plus, ShieldCheck } from 'lucide-react';
 import {
   Button,
   Card,
   DemoBadge,
   ErrorState,
+  Field,
+  Input,
   LoadingState,
   PageHeader,
+  Select,
   StatusPill,
 } from '@/components/ui/primitives';
+import { Modal } from '@/components/ui/Modal';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { useAsync } from '@/hooks/useAsync';
-import { listRules, setRuleStatus } from '@/mocks/api';
+import { createRule, listRules, setRuleStatus, updateRule } from '@/mocks/api';
 import { useAuth } from '@/auth/AuthContext';
 import { dateOnly, percent } from '@/lib/format';
 import { ruleStatus, ruleTypeLabel } from '@/lib/status';
-import type { PricingRule } from '@/types/domain';
+import type { PricingRule, RuleStatus, RuleType } from '@/types/domain';
 
 export function PricingRulesPage() {
   const { has } = useAuth();
+  const canWrite = has('rule.write');
   const { data, loading, error, reload } = useAsync(() => listRules(), []);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const [modalRule, setModalRule] = useState<'new' | PricingRule | null>(null);
+  const [name, setName] = useState('');
+  const [ruleType, setRuleType] = useState<RuleType>('COMPETITOR_MATCH');
+  const [priority, setPriority] = useState('25');
+  const [scopeLabel, setScopeLabel] = useState('');
+  const [minMarginPct, setMinMarginPct] = useState('15');
+  const [maxChangePct, setMaxChangePct] = useState('15');
+  const [approvalRequired, setApprovalRequired] = useState(true);
+  const [statusVal, setStatusVal] = useState<RuleStatus>('ACTIVE');
+  const [saving, setSaving] = useState(false);
+  const [formErr, setFormErr] = useState<string | null>(null);
+
+  function openNew() {
+    setFormErr(null);
+    setName('');
+    setRuleType('COMPETITOR_MATCH');
+    setPriority('25');
+    setScopeLabel('Toàn bộ danh mục');
+    setMinMarginPct('15');
+    setMaxChangePct('15');
+    setApprovalRequired(true);
+    setStatusVal('ACTIVE');
+    setModalRule('new');
+  }
+
+  function openEdit(r: PricingRule) {
+    setFormErr(null);
+    setName(r.name);
+    setRuleType(r.ruleType);
+    setPriority(String(r.priority));
+    setScopeLabel(r.scopeLabel);
+    setMinMarginPct(String(Math.round(r.minMargin * 1000) / 10));
+    setMaxChangePct(String(Math.round(r.maxPriceChangePct * 1000) / 10));
+    setApprovalRequired(r.approvalRequired);
+    setStatusVal(r.status);
+    setModalRule(r);
+  }
+
+  async function onSaveRule() {
+    const mm = Number(minMarginPct) / 100;
+    const mc = Number(maxChangePct) / 100;
+    if (!name.trim() || !scopeLabel.trim() || !(mm >= 0 && mm < 1) || !(mc > 0 && mc <= 1)) {
+      setFormErr('Vui lòng nhập đầy đủ tên, phạm vi và tỷ lệ biên/biến động hợp lệ.');
+      return;
+    }
+    setSaving(true);
+    setFormErr(null);
+    try {
+      if (modalRule === 'new') {
+        const now = new Date();
+        const end = new Date(now.getTime() + 60 * 86400_000);
+        await createRule({
+          name: name.trim(),
+          ruleType,
+          priority: Number(priority) || 25,
+          scopeLabel: scopeLabel.trim(),
+          minMargin: mm,
+          maxPriceChangePct: mc,
+          approvalRequired,
+          status: statusVal,
+          startsAt: now.toISOString(),
+          endsAt: end.toISOString(),
+        });
+      } else if (modalRule) {
+        await updateRule(modalRule.id, {
+          name: name.trim(),
+          ruleType,
+          priority: Number(priority) || 25,
+          scopeLabel: scopeLabel.trim(),
+          minMargin: mm,
+          maxPriceChangePct: mc,
+          approvalRequired,
+          status: statusVal,
+        });
+      }
+      setModalRule(null);
+      reload();
+    } catch (e) {
+      setFormErr(e instanceof Error ? e.message : 'Không lưu được quy tắc định giá.');
+    } finally {
+      setSaving(false);
+    }
+  }
 
   /** BUSINESS_RULES §3 — same priority + same scope must be reported, not auto-resolved. */
   const conflicts = useMemo(() => {
@@ -129,29 +218,41 @@ export function PricingRulesPage() {
       header: '',
       align: 'right',
       render: (r) => {
-        if (!has('rule.write') || r.ruleType === 'MARGIN_GUARD') {
+        if (!canWrite) {
           return <span className="text-xs text-muted">—</span>;
+        }
+        if (r.ruleType === 'MARGIN_GUARD') {
+          return (
+            <Button size="sm" variant="ghost" onClick={() => openEdit(r)}>
+              <Pencil className="size-3.5" aria-hidden="true" /> Sửa
+            </Button>
+          );
         }
         const activate = r.status !== 'ACTIVE';
         const blocked = r.status === 'ARCHIVED';
         return (
-          <Button
-            size="sm"
-            variant={activate ? 'secondary' : 'ghost'}
-            disabled={busyId === r.id || blocked}
-            title={blocked ? 'Quy tắc đã lưu trữ' : undefined}
-            onClick={() => toggle(r)}
-          >
-            {activate ? (
-              <>
-                <Play className="size-3.5" aria-hidden="true" /> Bật
-              </>
-            ) : (
-              <>
-                <Pause className="size-3.5" aria-hidden="true" /> Tạm dừng
-              </>
-            )}
-          </Button>
+          <div className="flex items-center justify-end gap-1">
+            <Button size="sm" variant="ghost" onClick={() => openEdit(r)}>
+              <Pencil className="size-3.5" aria-hidden="true" />
+            </Button>
+            <Button
+              size="sm"
+              variant={activate ? 'secondary' : 'ghost'}
+              disabled={busyId === r.id || blocked}
+              title={blocked ? 'Quy tắc đã lưu trữ' : undefined}
+              onClick={() => toggle(r)}
+            >
+              {activate ? (
+                <>
+                  <Play className="size-3.5" aria-hidden="true" /> Bật
+                </>
+              ) : (
+                <>
+                  <Pause className="size-3.5" aria-hidden="true" /> Tạm dừng
+                </>
+              )}
+            </Button>
+          </div>
         );
       },
     },
@@ -165,13 +266,8 @@ export function PricingRulesPage() {
         actions={
           <>
             <DemoBadge />
-            {has('rule.write') ? (
-              <Button
-                variant="primary"
-                size="sm"
-                disabled
-                title="Chưa khả dụng trong bản demo — cần API tạo quy tắc"
-              >
+            {canWrite ? (
+              <Button variant="primary" size="sm" onClick={openNew}>
                 <Plus className="size-4" aria-hidden="true" />
                 Tạo quy tắc
               </Button>
@@ -244,6 +340,73 @@ export function PricingRulesPage() {
         Rule không thể bật nếu thiếu phạm vi, thời gian hiệu lực, biên tối thiểu hoặc giới hạn
         biến động (BUSINESS_RULES §3).
       </p>
+
+      <Modal
+        open={modalRule !== null}
+        title={modalRule === 'new' ? 'Tạo quy tắc định giá' : `Chỉnh sửa · ${modalRule?.name ?? ''}`}
+        onClose={() => setModalRule(null)}
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setModalRule(null)}>
+              Huỷ
+            </Button>
+            <Button variant="primary" size="sm" onClick={onSaveRule} disabled={saving}>
+              {saving ? 'Đang lưu…' : 'Lưu quy tắc'}
+            </Button>
+          </>
+        }
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <Field label="Tên quy tắc *" htmlFor="rule-name">
+              <Input id="rule-name" value={name} onChange={(e) => setName(e.target.value)} />
+            </Field>
+          </div>
+          <Field label="Loại quy tắc" htmlFor="rule-type">
+            <Select id="rule-type" value={ruleType} onChange={(e) => setRuleType(e.target.value as RuleType)}>
+              <option value="MARGIN_GUARD">Bảo vệ biên (Margin Guard)</option>
+              <option value="COMPETITOR_MATCH">Bám giá đối thủ</option>
+              <option value="SKIMMING">Tối ưu lợi nhuận (Skimming)</option>
+              <option value="FLASH_SALE">Flash Sale</option>
+              <option value="CLEARANCE">Xả kho (Clearance)</option>
+            </Select>
+          </Field>
+          <Field label="Độ ưu tiên (nhỏ = chạy trước)" htmlFor="rule-prio">
+            <Input id="rule-prio" type="number" min={1} max={10000} value={priority} onChange={(e) => setPriority(e.target.value)} />
+          </Field>
+          <div className="sm:col-span-2">
+            <Field label="Phạm vi áp dụng *" htmlFor="rule-scope">
+              <Input id="rule-scope" value={scopeLabel} onChange={(e) => setScopeLabel(e.target.value)} />
+            </Field>
+          </div>
+          <Field label="Biên tối thiểu (%)" htmlFor="rule-margin">
+            <Input id="rule-margin" type="number" min={0} max={90} step={0.5} value={minMarginPct} onChange={(e) => setMinMarginPct(e.target.value)} />
+          </Field>
+          <Field label="Δ giá tối đa (%)" htmlFor="rule-delta">
+            <Input id="rule-delta" type="number" min={1} max={100} step={1} value={maxChangePct} onChange={(e) => setMaxChangePct(e.target.value)} />
+          </Field>
+          <Field label="Trạng thái" htmlFor="rule-status">
+            <Select id="rule-status" value={statusVal} onChange={(e) => setStatusVal(e.target.value as RuleStatus)}>
+              <option value="ACTIVE">Đang áp dụng</option>
+              <option value="DRAFT">Nháp</option>
+              <option value="PAUSED">Tạm dừng</option>
+              <option value="ARCHIVED">Lưu trữ</option>
+            </Select>
+          </Field>
+          <div className="flex items-end pb-2">
+            <label className="flex items-center gap-2 text-sm text-ink">
+              <input
+                type="checkbox"
+                checked={approvalRequired}
+                onChange={(e) => setApprovalRequired(e.target.checked)}
+                className="size-4 rounded border-border accent-[var(--color-primary)]"
+              />
+              Bắt buộc duyệt Manager
+            </label>
+          </div>
+          {formErr ? <p className="sm:col-span-2 text-xs text-danger" role="alert">{formErr}</p> : null}
+        </div>
+      </Modal>
     </>
   );
 }

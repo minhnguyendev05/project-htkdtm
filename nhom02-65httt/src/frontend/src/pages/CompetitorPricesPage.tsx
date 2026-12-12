@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ExternalLink, Search, Upload } from 'lucide-react';
+import { ExternalLink, Play, Search } from 'lucide-react';
+import { useAuth } from '@/auth/AuthContext';
 import {
   CompetitorDetailModal,
   type CompetitorDetailItem,
@@ -9,16 +10,18 @@ import {
   Card,
   DemoBadge,
   ErrorState,
+  Field,
   Input,
   LoadingState,
   PageHeader,
   Select,
   StatusPill,
 } from '@/components/ui/primitives';
+import { Modal } from '@/components/ui/Modal';
 import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
 import { useAsync } from '@/hooks/useAsync';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
-import { listCompetitorPrices } from '@/mocks/api';
+import { listCompetitorPrices, runCrawler } from '@/mocks/api';
 import { freshness, money, percent, quantity } from '@/lib/format';
 import type { CompetitorPrice } from '@/types/domain';
 
@@ -48,6 +51,8 @@ function toDetailItem(p: CompetitorPrice): CompetitorDetailItem {
 }
 
 export function CompetitorPricesPage() {
+  const { has } = useAuth();
+  const canCrawl = has('competitor.write');
   const [term, setTerm] = useState('');
   const [marketplace, setMarketplace] = useState('');
   const [sourceType, setSourceType] = useState('');
@@ -56,6 +61,45 @@ export function CompetitorPricesPage() {
   const [page, setPage] = useState(1);
   const [detail, setDetail] = useState<CompetitorDetailItem | null>(null);
   const q = useDebouncedValue(term);
+
+  const [crawlOpen, setCrawlOpen] = useState(false);
+  const [adapter, setAdapter] = useState<'tiki' | 'lazada' | 'retail_html' | 'giarevn' | 'price_history'>('lazada');
+  const [crawlInput, setCrawlInput] = useState('');
+  const [crawlSku, setCrawlSku] = useState('');
+  const [crawlBusy, setCrawlBusy] = useState(false);
+  const [crawlMsg, setCrawlMsg] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
+
+  async function onSubmitCrawler() {
+    const val = crawlInput.trim();
+    if (!val) {
+      setCrawlMsg({ tone: 'danger', text: 'Vui lòng nhập từ khóa hoặc URL/ID sản phẩm cần crawl.' });
+      return;
+    }
+    setCrawlBusy(true);
+    setCrawlMsg(null);
+    try {
+      const payload =
+        adapter === 'tiki'
+          ? { adapterName: adapter, keyword: val, limit: 20, skuCode: crawlSku.trim() || undefined }
+          : adapter === 'giarevn'
+            ? { adapterName: adapter, productUrl: val, skuCode: crawlSku.trim() || undefined }
+            : adapter === 'price_history'
+              ? { adapterName: adapter, productId: val, skuCode: crawlSku.trim() || undefined }
+              : { adapterName: adapter, url: val, skuCode: crawlSku.trim() || undefined };
+      const res = await runCrawler(payload);
+      setCrawlMsg({
+        tone: 'success',
+        text: `Đã đưa vào hàng đợi Celery (${res.adapterName}) · taskId: ${res.taskId}`,
+      });
+    } catch (e) {
+      setCrawlMsg({
+        tone: 'danger',
+        text: e instanceof Error ? e.message : 'Không kích hoạt được crawler.',
+      });
+    } finally {
+      setCrawlBusy(false);
+    }
+  }
 
   const { data, loading, error, reload } = useAsync(
     () =>
@@ -202,15 +246,19 @@ export function CompetitorPricesPage() {
         actions={
           <>
             <DemoBadge />
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled
-              title="Dùng Chrome Extension Price Clipper để đẩy trực tiếp từ trình duyệt"
-            >
-              <Upload className="size-4" aria-hidden="true" />
-              Import CSV
-            </Button>
+            {canCrawl ? (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  setCrawlMsg(null);
+                  setCrawlOpen(true);
+                }}
+              >
+                <Play className="size-3.5" aria-hidden="true" />
+                Chạy Crawler
+              </Button>
+            ) : null}
           </>
         }
       />
@@ -324,6 +372,86 @@ export function CompetitorPricesPage() {
       </p>
 
       <CompetitorDetailModal item={detail} onClose={() => setDetail(null)} onUpdated={reload} />
+
+      <Modal
+        open={crawlOpen}
+        title="Kích hoạt Crawler nền (Celery)"
+        description="Gửi tác vụ thu thập giá thị trường tới Celery Worker (Lazada Direct PDP, CellphoneS/MemoryZone, Tiki API, GiaReVN, LichSuGia)."
+        onClose={() => setCrawlOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setCrawlOpen(false)}>
+              Đóng
+            </Button>
+            <Button variant="primary" size="sm" onClick={onSubmitCrawler} disabled={crawlBusy}>
+              {crawlBusy ? 'Đang gửi…' : 'Đưa vào hàng đợi'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <Field label="Adapter nguồn" htmlFor="crawl-adapter">
+            <Select
+              id="crawl-adapter"
+              value={adapter}
+              onChange={(e) => setAdapter(e.target.value as typeof adapter)}
+            >
+              <option value="lazada">Lazada Direct PDP (https://www.lazada.vn/products/...)</option>
+              <option value="retail_html">Retail HTML (cellphones.com.vn / memoryzone.com.vn)</option>
+              <option value="tiki">Tiki Open API v2 (theo từ khóa)</option>
+              <option value="giarevn">GiaReVN Server Island (https://giarevn.com/...)</option>
+              <option value="price_history">LichSuGia (shopId.itemId)</option>
+            </Select>
+          </Field>
+          <Field
+            label={
+              adapter === 'tiki'
+                ? 'Từ khóa tìm kiếm *'
+                : adapter === 'price_history'
+                  ? 'Mã sản phẩm (shop_id/item_id) *'
+                  : 'URL sản phẩm / danh mục HTTPS *'
+            }
+            htmlFor="crawl-input"
+          >
+            <Input
+              id="crawl-input"
+              value={crawlInput}
+              onChange={(e) => setCrawlInput(e.target.value)}
+              placeholder={
+                adapter === 'tiki'
+                  ? 'VD: Chuột Logitech M331'
+                  : adapter === 'lazada'
+                    ? 'https://www.lazada.vn/products/...'
+                    : adapter === 'retail_html'
+                      ? 'https://cellphones.com.vn/...'
+                      : adapter === 'giarevn'
+                        ? 'https://giarevn.com/...'
+                        : '52679373/1592328943'
+              }
+            />
+          </Field>
+          <Field label="Gợi ý SKU ERP liên kết (tuỳ chọn)" htmlFor="crawl-sku">
+            <Input
+              id="crawl-sku"
+              value={crawlSku}
+              onChange={(e) => setCrawlSku(e.target.value)}
+              placeholder="VD: LOGI-M331"
+            />
+          </Field>
+          {crawlMsg ? (
+            <p
+              role="status"
+              className={`rounded-[var(--radius-control)] px-3 py-2 text-xs ${
+                crawlMsg.tone === 'success'
+                  ? 'bg-success/10 text-success'
+                  : 'bg-danger/10 text-danger'
+              }`}
+            >
+              {crawlMsg.text}
+            </p>
+          ) : null}
+        </div>
+      </Modal>
     </>
   );
 }
