@@ -32,6 +32,7 @@ nhom02-65httt/
 └── src/                  # Mã nguồn của dự án
     ├── backend/
     ├── frontend/
+    ├── extension/        # Chrome Extension thu thập dữ liệu thật (Price Clipper v1.5.2)
     └── database/
 ```
 
@@ -63,8 +64,8 @@ nhom02-65httt/
 | Cột mốc | Nội dung | Trạng thái |
 | :--- | :--- | :--- |
 | Phân tích đề tài | Xác định phạm vi ERP, AI, BI và quy trình smart pricing | Hoàn thành |
-| Thiết kế dữ liệu | Schema 18 bảng PostgreSQL và script seed SKU | Đang thực hiện |
-| Mô hình nền | Cài đặt mô hình hồi quy tuyến tính baseline cho nhu cầu | Hoàn thành |
-| Rule Engine | Xây dựng công thức Pmin và quy tắc phê duyệt | Đang thực hiện |
-| Giao diện | Thiết kế màn hình quản lý ERP và đề xuất giá | Đang thực hiện |
-| Tích hợp BI | Kết nối Apache Superset với dữ liệu PostgreSQL | Chờ thực hiện |
+| Thiết kế dữ liệu | Schema 18 bảng PostgreSQL, views Star Schema và script seed 65 SKU + dữ liệu thật 45k | Hoàn thành |
+| Thu thập & chuẩn hóa | Crawler đa nguồn + Chrome Extension v1.5.2, khớp nối SKU & cảnh báo sale ảo/outlier | Hoàn thành |
+| Mô hình AI & Rule Engine | Linear Regression vs XGBoost (`model_runs`), giá sàn $P_{\min}$, 4 chốt chặn & phê duyệt | Hoàn thành |
+| Giao diện & đồng bộ | React + TypeScript đầy đủ phân hệ ERP, Smart Pricing, Approval & Celery Simulator | Hoàn thành |
+| Tích hợp BI & kiểm thử | 3 Dashboard Apache Superset tiếng Việt có dấu nhúng trực tiếp + 125 backend tests | Hoàn thành |
