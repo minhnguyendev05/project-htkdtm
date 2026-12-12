@@ -215,6 +215,43 @@ _JSON_STORE_SOURCES: tuple[tuple[str, str, str, str, int, str], ...] = (
     ("apshop.vn", "apshop_vn", "APShop Gaming Gear", "ap", 20, "products"),
     ("anker.vn", "anker_vn", "Anker Vietnam Official", "ank", 12, "products"),
     ("baseus.vn", "baseus_vn", "Baseus Vietnam Official", "bs", 15, "products"),
+    ("tinhocngoisao.com", "tinhocngoisao_vn", "Tin Học Ngôi Sao", "thns", 25, "products"),
+    ("tncstore.vn", "tncstore_vn", "TNC Store Official", "tnc", 20, "products"),
+    ("soigear.vn", "soigear_vn", "Sói Gear Official", "sg", 20, "products"),
+    ("maytinhbienhoa.vn", "maytinhbienhoa_vn", "Máy Tính Biên Hòa", "mtbh", 20, "products"),
+    ("maytinhvietphong.vn", "maytinhvietphong_vn", "Máy Tính Việt Phong", "mtvp", 20, "products"),
+    ("vitinhhoanglong.com", "vitinhhoanglong_vn", "Vi Tính Hoàng Long", "vthl", 20, "products"),
+    ("hangchinhhieu.vn", "hangchinhhieu_vn", "Hàng Chính Hiệu", "hch", 20, "products"),
+    ("chube.vn", "chube_vn", "Chú Bé Shop", "cb", 15, "products"),
+    ("khanhlong.com", "khanhlong_vn", "Khánh Long Digital", "kl", 15, "products"),
+    ("broshop.vn", "broshop_vn", "BroShop Official", "bro", 15, "products"),
+    ("mistore.com.vn", "mistore_vn", "Mi Store Vietnam", "mi", 15, "products"),
+    ("cuahangtcs.com", "cuahangtcs_vn", "Cửa Hàng TCS", "tcs", 15, "products"),
+    ("hotgear.vn", "hotgear_vn", "HotGear Official", "hg", 15, "products"),
+    ("techspace.vn", "techspace_vn", "TechSpace Vietnam", "ts", 15, "products"),
+)
+
+_WOOCOMMERCE_STORE_SOURCES: tuple[tuple[str, str, str, str, int], ...] = (
+    ("ugreen.vn", "ugreen_vn", "UGREEN Vietnam Official", "ugr", 10),
+    ("vietgear.vn", "vietgear_vn", "VietGear Official", "vg", 10),
+    ("mechkey.vn", "mechkey_vn", "MechKey Shop", "mk", 10),
+    ("owlgaming.vn", "owlgaming_vn", "OwlGaming Official", "owl", 10),
+    ("pcngon.vn", "pcngon_vn", "PC Ngon Official", "pcn", 10),
+)
+
+_CELLPHONES_CATEGORIES: tuple[tuple[str, int], ...] = (
+    ("664", 6),   # Chuột máy tính
+    ("665", 6),   # Bàn phím
+    ("106", 8),   # Tai nghe
+    ("243", 6),   # Loa
+    ("122", 6),   # Pin dự phòng
+    ("114", 6),   # Sạc - Cáp
+    ("109", 5),   # Thẻ nhớ, USB
+    ("924", 6),   # Ổ cứng SSD/HDD
+    ("676", 5),   # Thiết bị mạng / Router
+    ("363", 5),   # Camera
+    ("610", 5),   # Đồng hồ / Vòng đeo tay
+    ("44", 6),    # Phụ kiện máy tính - laptop / Hub / Giá đỡ
 )
 
 
@@ -496,6 +533,7 @@ def _crawl_json_store_catalog(
 ) -> list[dict[str, Any]]:
     """Crawl public Shopify/Haravan/Bizweb `/collections/all/products.json` catalogs."""
     out: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
     now_iso = datetime.now(UTC).isoformat()
     for page in range(1, max_pages + 1):
         try:
@@ -511,6 +549,7 @@ def _crawl_json_store_catalog(
             break
         if not products:
             break
+        added_on_page = 0
         for p in products:
             if not isinstance(p, dict):
                 continue
@@ -520,6 +559,10 @@ def _crawl_json_store_catalog(
             eff = _parse_vnd(v0.get("price") if v0 else p.get("price"))
             if not title or not eff or eff < 20000:
                 continue
+            ext_id = f"{id_prefix}-{p.get('id') or normalize_name(title)[:40]}"[:110]
+            if ext_id in seen_ids:
+                continue
+            seen_ids.add(ext_id)
             orig = (
                 _parse_vnd(
                     (v0.get("compare_at_price") if v0 else None)
@@ -535,13 +578,12 @@ def _crawl_json_store_catalog(
                 full_url = f"https://{domain}/{slug}"
             else:
                 full_url = f"https://{domain}"
-            ext_id = f"{id_prefix}-{p.get('id') or normalize_name(title)[:40]}"
             brand_raw = str(p.get("vendor") or "").strip()
             brand = brand_raw if brand_raw and brand_raw.casefold() != "khác" else None
             out.append(
                 {
                     "marketplace_code": "WEBSITE",
-                    "external_item_id": ext_id[:110],
+                    "external_item_id": ext_id,
                     "raw_title": title[:450],
                     "brand": brand,
                     "competitor_name": competitor_name,
@@ -556,22 +598,198 @@ def _crawl_json_store_catalog(
                     "history": [{"date": now_iso[:10], "price": eff}],
                 }
             )
+            added_on_page += 1
+        if added_on_page == 0:
+            break
         time.sleep(0.06)
     return out
 
 
-def _crawl_phongvu_keyword(
+def _crawl_woocommerce_store(
+    client: httpx.Client,
+    domain: str,
+    source_name: str,
+    competitor_name: str,
+    id_prefix: str,
+    *,
+    max_pages: int = 10,
+) -> list[dict[str, Any]]:
+    """Crawl public WooCommerce Store API (`/wp-json/wc/store/v1/products`) catalogs."""
+    out: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    now_iso = datetime.now(UTC).isoformat()
+    for page in range(1, max_pages + 1):
+        try:
+            r = client.get(
+                f"https://{domain}/wp-json/wc/store/v1/products",
+                params={"per_page": 100, "page": page},
+                headers={"Accept": "application/json"},
+            )
+            if r.status_code != 200:
+                break
+            products = r.json()
+            if not isinstance(products, list) or not products:
+                break
+        except Exception:
+            break
+
+        added_on_page = 0
+        for p in products:
+            if not isinstance(p, dict) or not p.get("id"):
+                continue
+            title = str(p.get("name") or "").strip()
+            prices = p.get("prices") or {}
+            minor = int(prices.get("currency_minor_unit") or 0)
+            scale = 10**minor if minor > 0 else 1
+            eff_raw = _parse_vnd(prices.get("sale_price") or prices.get("price"))
+            orig_raw = _parse_vnd(prices.get("regular_price") or prices.get("price"))
+            eff = eff_raw // scale if (eff_raw and scale > 1) else eff_raw
+            orig = (orig_raw // scale if (orig_raw and scale > 1) else orig_raw) or eff
+            if not title or not eff or eff < 20000:
+                continue
+            ext_id = f"{id_prefix}-{p['id']}"[:110]
+            if ext_id in seen_ids:
+                continue
+            seen_ids.add(ext_id)
+            brands = p.get("brands")
+            brand = None
+            if isinstance(brands, list) and brands and isinstance(brands[0], dict):
+                brand = str(brands[0].get("name") or "").strip() or None
+            rating_raw = p.get("average_rating")
+            try:
+                rating_val = float(rating_raw) if rating_raw else 0.0
+            except (TypeError, ValueError):
+                rating_val = 0.0
+            rating = min(5.0, round(rating_val, 2)) if rating_val > 0 else None
+            full_url = str(p.get("permalink") or f"https://{domain}").strip()
+            out.append(
+                {
+                    "marketplace_code": "WEBSITE",
+                    "external_item_id": ext_id,
+                    "raw_title": title[:450],
+                    "brand": brand,
+                    "competitor_name": competitor_name,
+                    "source_type": "API",
+                    "source_name": source_name,
+                    "source_url": full_url[:490],
+                    "listed_price": max(orig, eff),
+                    "effective_price": eff,
+                    "sold_count": None,
+                    "rating": rating,
+                    "observed_at": now_iso,
+                    "history": [{"date": now_iso[:10], "price": eff}],
+                }
+            )
+            added_on_page += 1
+        if len(products) < 100 or added_on_page == 0:
+            break
+        time.sleep(0.08)
+    return out
+
+
+def _crawl_cellphones_category(
+    client: httpx.Client,
+    category_id: str,
+    *,
+    max_pages: int = 6,
+) -> list[dict[str, Any]]:
+    """Crawl CellphoneS official catalog categories via public GraphQL v2 API."""
+    out: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    now_iso = datetime.now(UTC).isoformat()
+    for page in range(1, max_pages + 1):
+        query = (
+            "query { products(filter: { static: { categories: "
+            f'["{category_id}"], province_id: 30 '
+            "} }, page: "
+            f"{page}, size: 50) {{ general {{ product_id name sku url_path manufacturer }} "
+            "filterable { price special_price } } }"
+        )
+        try:
+            r = client.post(
+                "https://api.cellphones.com.vn/v2/graphql/query",
+                json={"query": query},
+                headers={
+                    "Content-Type": "application/json",
+                    "Origin": "https://cellphones.com.vn",
+                    "Referer": "https://cellphones.com.vn/",
+                },
+            )
+            if r.status_code != 200:
+                break
+            prods = (r.json().get("data") or {}).get("products") or []
+            if not prods:
+                break
+        except Exception:
+            break
+
+        added_on_page = 0
+        for p in prods:
+            if not isinstance(p, dict):
+                continue
+            gen = p.get("general") or {}
+            filt = p.get("filterable") or {}
+            pid = gen.get("product_id")
+            title = str(gen.get("name") or "").strip()
+            listed = _parse_vnd(filt.get("price"))
+            special = _parse_vnd(filt.get("special_price"))
+            eff = special if (special and special >= 20000) else listed
+            if not pid or not title or not eff or eff < 20000:
+                continue
+            orig = max(listed or eff, eff)
+            ext_id = f"cps-{pid}"[:110]
+            if ext_id in seen_ids:
+                continue
+            seen_ids.add(ext_id)
+            url_path = str(gen.get("url_path") or "").lstrip("/")
+            source_url = (
+                f"https://cellphones.com.vn/{url_path}"
+                if url_path
+                else "https://cellphones.com.vn"
+            )
+            brand = str(gen.get("manufacturer") or "").strip() or None
+            out.append(
+                {
+                    "marketplace_code": "WEBSITE",
+                    "external_item_id": ext_id,
+                    "raw_title": title[:450],
+                    "brand": brand,
+                    "competitor_name": "CellphoneS Official",
+                    "source_type": "API",
+                    "source_name": "cellphones_vn",
+                    "source_url": source_url[:490],
+                    "listed_price": orig,
+                    "effective_price": eff,
+                    "sold_count": None,
+                    "rating": None,
+                    "observed_at": now_iso,
+                    "history": [{"date": now_iso[:10], "price": eff}],
+                }
+            )
+            added_on_page += 1
+        if len(prods) < 50 or added_on_page == 0:
+            break
+        time.sleep(0.08)
+    return out
+
+
+def _crawl_teko_keyword(
     client: httpx.Client,
     keyword: str,
     *,
-    page_size: int = 20,
+    terminal_code: str = "phongvu",
+    id_prefix: str = "pv",
+    source_name: str = "phongvu_vn",
+    default_competitor: str = "Phong Vũ Official",
+    base_url: str = "https://phongvu.vn",
+    page_size: int = 40,
 ) -> list[dict[str, Any]]:
-    """Crawl Phong Vũ public catalog search via Teko Discovery API."""
+    """Crawl Teko Discovery retail terminals (Phong Vũ / VNShop) by keyword."""
     try:
         r = client.post(
             "https://discovery.tekoapis.com/api/v1/search",
             json={
-                "terminalCode": "phongvu",
+                "terminalCode": terminal_code,
                 "query": keyword,
                 "page": 1,
                 "pageSize": page_size,
@@ -604,8 +822,15 @@ def _crawl_phongvu_keyword(
             if isinstance(brand_obj, dict)
             else None
         )
+        seller_obj = pinfo.get("seller")
+        comp_name = default_competitor
+        if isinstance(seller_obj, dict):
+            comp_name = (
+                str(seller_obj.get("displayName") or seller_obj.get("name") or "").strip()
+                or default_competitor
+            )
         canonical = str(pinfo.get("canonical") or pinfo.get("slug") or "").lstrip("/")
-        source_url = f"https://phongvu.vn/{canonical}" if canonical else "https://phongvu.vn"
+        source_url = f"{base_url}/{canonical}" if canonical else base_url
         avg_rating = entry.get("averageRating")
         rating = (
             min(5.0, round(float(avg_rating), 2))
@@ -615,12 +840,12 @@ def _crawl_phongvu_keyword(
         out.append(
             {
                 "marketplace_code": "WEBSITE",
-                "external_item_id": f"pv-{sku_id}"[:110],
+                "external_item_id": f"{id_prefix}-{sku_id}"[:110],
                 "raw_title": title[:450],
                 "brand": brand,
-                "competitor_name": "Phong Vũ Official",
+                "competitor_name": comp_name[:140],
                 "source_type": "API",
-                "source_name": "phongvu_vn",
+                "source_name": source_name,
                 "source_url": source_url[:490],
                 "listed_price": max(orig, eff),
                 "effective_price": eff,
@@ -633,15 +858,40 @@ def _crawl_phongvu_keyword(
     return out
 
 
+def _crawl_phongvu_keyword(
+    client: httpx.Client,
+    keyword: str,
+    *,
+    page_size: int = 20,
+) -> list[dict[str, Any]]:
+    """Crawl Phong Vũ public catalog search via Teko Discovery API."""
+    return _crawl_teko_keyword(
+        client,
+        keyword,
+        terminal_code="phongvu",
+        id_prefix="pv",
+        source_name="phongvu_vn",
+        default_competitor="Phong Vũ Official",
+        base_url="https://phongvu.vn",
+        page_size=page_size,
+    )
+
+
 def _crawl_lazada_live(client: httpx.Client) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     now_iso = datetime.now(UTC).isoformat()
-    for _, url in _LAZADA_URLS:
+    consecutive_empty = 0
+    for idx, (_, url) in enumerate(_LAZADA_URLS):
         try:
             res = crawl_lazada_direct_pdp(client, url)
             eff = _parse_vnd(res.get("price_vnd"))
             if not eff or not res.get("name"):
+                consecutive_empty += 1
+                # Bail early if Lazada returns anti-bot pages on initial probes
+                if idx <= 2 and consecutive_empty >= 2 and not out:
+                    break
                 continue
+            consecutive_empty = 0
             out.append(
                 {
                     "marketplace_code": "LAZADA",
@@ -662,6 +912,9 @@ def _crawl_lazada_live(client: httpx.Client) -> list[dict[str, Any]]:
             )
             time.sleep(0.15)
         except Exception:
+            consecutive_empty += 1
+            if idx <= 2 and consecutive_empty >= 2 and not out:
+                break
             continue
     return out
 
@@ -855,51 +1108,106 @@ def crawl_all_real_market_data() -> dict[str, Any]:
                 url_mode=u_mode,
             )
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         futs = [pool.submit(_run_store_crawl, cfg) for cfg in _JSON_STORE_SOURCES]
         for fut in as_completed(futs):
             raw_items.extend(fut.result())
 
-    # Parallel Phong Vu retail search across 65 SKU keywords
+    # Parallel WooCommerce Store API VN specialist gear stores
+    def _run_wc_crawl(cfg: tuple[str, str, str, str, int]) -> list[dict[str, Any]]:
+        domain, src_name, comp_name, prefix, max_pg = cfg
+        with _make_client() as c:
+            return _crawl_woocommerce_store(
+                c,
+                domain,
+                src_name,
+                comp_name,
+                prefix,
+                max_pages=max_pg,
+            )
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        wc_futs = [pool.submit(_run_wc_crawl, cfg) for cfg in _WOOCOMMERCE_STORE_SOURCES]
+        for fut in as_completed(wc_futs):
+            raw_items.extend(fut.result())
+
+    # Parallel CellphoneS GraphQL v2 official categories
+    def _run_cps_cat(cfg: tuple[str, int]) -> list[dict[str, Any]]:
+        cid, max_pg = cfg
+        with _make_client() as c:
+            return _crawl_cellphones_category(c, cid, max_pages=max_pg)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for fut in as_completed([pool.submit(_run_cps_cat, cfg) for cfg in _CELLPHONES_CATEGORIES]):
+            raw_items.extend(fut.result())
+
+    # Parallel Teko Discovery search across Phong Vũ & VNShop for 65 SKU keywords
     pv_keywords = [
         _SEARCH_KEYWORD_OVERRIDES.get(sku, f"{brand} {model}")
         for sku, _, brand, model, _, _, _, _, _, _ in SKUS_SEED
     ]
 
-    def _run_pv_batch(kws: list[str]) -> list[dict[str, Any]]:
+    def _run_teko_batch(kws: list[str]) -> list[dict[str, Any]]:
         collected: list[dict[str, Any]] = []
         with _make_client() as c:
             for kw in kws:
-                collected.extend(_crawl_phongvu_keyword(c, kw, page_size=20))
+                collected.extend(
+                    _crawl_teko_keyword(
+                        c,
+                        kw,
+                        terminal_code="phongvu",
+                        id_prefix="pv",
+                        source_name="phongvu_vn",
+                        default_competitor="Phong Vũ Official",
+                        base_url="https://phongvu.vn",
+                        page_size=40,
+                    )
+                )
+                collected.extend(
+                    _crawl_teko_keyword(
+                        c,
+                        kw,
+                        terminal_code="vnshop",
+                        id_prefix="vns",
+                        source_name="vnshop_teko",
+                        default_competitor="VNShop Marketplace",
+                        base_url="https://vnshop.vn",
+                        page_size=40,
+                    )
+                )
                 time.sleep(0.05)
         return collected
 
     pv_chunks = [pv_keywords[i::4] for i in range(4)]
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for fut in as_completed([pool.submit(_run_pv_batch, ch) for ch in pv_chunks]):
+        for fut in as_completed([pool.submit(_run_teko_batch, ch) for ch in pv_chunks]):
             raw_items.extend(fut.result())
 
-    # Parallel Tiki crawl across 65 SKUs + expanded category searches
-    tiki_queries: list[tuple[str, int, int]] = []
-    for sku, _, brand, model, _, _, _, _, _, _ in SKUS_SEED:
-        kw = _SEARCH_KEYWORD_OVERRIDES.get(sku, f"{brand} {model}")
-        tiki_queries.append((kw, 15, 1))
-    for q_extra, pages in _TIKI_EXTRA_QUERIES:
-        for pg in range(1, pages + 1):
-            tiki_queries.append((q_extra, 35, pg))
+    # Probe Tiki once; skip full Tiki fan-out if HTTP 403/throttled to avoid delay
+    with _make_client() as client:
+        tiki_probe = _crawl_tiki_keyword(client, "chuot logitech", limit=5, page=1)
+    if tiki_probe:
+        raw_items.extend(tiki_probe)
+        tiki_queries: list[tuple[str, int, int]] = []
+        for sku, _, brand, model, _, _, _, _, _, _ in SKUS_SEED:
+            kw = _SEARCH_KEYWORD_OVERRIDES.get(sku, f"{brand} {model}")
+            tiki_queries.append((kw, 15, 1))
+        for q_extra, pages in _TIKI_EXTRA_QUERIES:
+            for pg in range(1, pages + 1):
+                tiki_queries.append((q_extra, 35, pg))
 
-    def _run_tiki_batch(batch: list[tuple[str, int, int]]) -> list[dict[str, Any]]:
-        collected: list[dict[str, Any]] = []
-        with _make_client() as c:
-            for q_str, lim, pg in batch:
-                collected.extend(_crawl_tiki_keyword(c, q_str, limit=lim, page=pg))
-                time.sleep(0.25)
-        return collected
+        def _run_tiki_batch(batch: list[tuple[str, int, int]]) -> list[dict[str, Any]]:
+            collected: list[dict[str, Any]] = []
+            with _make_client() as c:
+                for q_str, lim, pg in batch:
+                    collected.extend(_crawl_tiki_keyword(c, q_str, limit=lim, page=pg))
+                    time.sleep(0.25)
+            return collected
 
-    chunks = [tiki_queries[i::2] for i in range(2)]
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        for fut in as_completed([pool.submit(_run_tiki_batch, ch) for ch in chunks]):
-            raw_items.extend(fut.result())
+        chunks = [tiki_queries[i::2] for i in range(2)]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for fut in as_completed([pool.submit(_run_tiki_batch, ch) for ch in chunks]):
+                raw_items.extend(fut.result())
 
     # LichSuGia (Shopee + multi-month price history) with gentle 2-worker throttling
     lsg_keywords = [
@@ -911,7 +1219,7 @@ def crawl_all_real_market_data() -> dict[str, Any]:
         collected: list[dict[str, Any]] = []
         with _make_client() as c:
             for kw in kws:
-                collected.extend(_crawl_shopee_via_lichsugia_keyword(c, kw, max_items=6))
+                collected.extend(_crawl_shopee_via_lichsugia_keyword(c, kw, max_items=8))
                 time.sleep(0.15)
         return collected
 
@@ -920,17 +1228,13 @@ def crawl_all_real_market_data() -> dict[str, Any]:
         for fut in as_completed([pool.submit(_run_lsg_batch, ch) for ch in lsg_chunks]):
             raw_items.extend(fut.result())
 
-    # Retain prior Extension items and any marketplace throttled (0 live items)
-    live_mps = {item["marketplace_code"] for item in raw_items}
-    for prev_item in existing_snapshot_items:
-        if (
-            prev_item.get("source_name") == "user_chrome_extension"
-            or prev_item.get("marketplace_code") not in live_mps
-        ):
-            raw_items.append(prev_item)
-
-    # Deduplicate by (marketplace_code, external_item_id), unioning history points
+    # Seed dedup with ALL existing snapshot items so Extension, Tiki, Lazada, and past rows survive
     dedup: dict[tuple[str, str], dict[str, Any]] = {}
+    for prev_item in existing_snapshot_items:
+        key = (prev_item["marketplace_code"], prev_item["external_item_id"])
+        dedup[key] = prev_item
+
+    # Merge newly crawled live items onto dedup, unioning history & preserving richer Extension rows
     for item in raw_items:
         key = (item["marketplace_code"], item["external_item_id"])
         existing = dedup.get(key)
@@ -945,23 +1249,26 @@ def crawl_all_real_market_data() -> dict[str, Any]:
         for pt in item.get("history", []):
             if pt.get("date") and pt.get("price"):
                 hist_merged[str(pt["date"])] = int(pt["price"])
-        winner = (
-            item
-            if len(item.get("history", [])) >= len(existing.get("history", []))
-            else existing
-        )
+        if existing.get("source_name") == "user_chrome_extension" and (
+            item.get("source_name") != "user_chrome_extension"
+        ):
+            winner = existing
+            fallback = item
+        else:
+            winner = item
+            fallback = existing
         winner_sold = (
             winner.get("sold_count")
             if winner.get("sold_count") is not None
-            else existing.get("sold_count")
+            else fallback.get("sold_count")
         )
         winner_rating = (
-            winner.get("rating") if winner.get("rating") is not None else existing.get("rating")
+            winner.get("rating") if winner.get("rating") is not None else fallback.get("rating")
         )
         winner_shop_rating = (
             winner.get("shop_rating")
             if winner.get("shop_rating") is not None
-            else existing.get("shop_rating")
+            else fallback.get("shop_rating")
         )
         dedup[key] = {
             **winner,
@@ -976,6 +1283,15 @@ def crawl_all_real_market_data() -> dict[str, Any]:
     sku_prices: dict[str, list[int]] = {}
     for item in dedup.values():
         sku_code, match_status, confidence, model_code = _match_observation_to_sku(item)
+        if (
+            sku_code is None
+            and item.get("source_name") == "user_chrome_extension"
+            and item.get("sku_code")
+        ):
+            sku_code = item["sku_code"]
+            match_status = item.get("match_status") or "AUTO_MATCHED"
+            confidence = item.get("confidence") if item.get("confidence") is not None else 0.85
+            model_code = item.get("extracted_model_code")
         listed = int(item["listed_price"])
         eff = int(item["effective_price"])
         fake_warn = listed >= eff * 2
