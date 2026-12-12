@@ -17,12 +17,13 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
 import httpx
 from bs4 import BeautifulSoup
-from market_data.matching import normalize_name, similarity
+from market_data.matching import fuzz, normalize_name
 
 from app.crawler.multi_platform_crawler import UA, crawl_lazada_direct_pdp
 from app.scripts.catalog_seed import SKUS_SEED
@@ -80,6 +81,7 @@ _MODEL_MATCH_ALIASES: dict[str, tuple[str, ...]] = {
     "SAND-DUAL-128": ("dual drive", "128gb"),
     "KING-NV2-500": ("nv2 500", "nv2", "500gb"),
     "XIAOMI-CAM-C300": ("c300",),
+    "TPLINK-C210": ("tapo c210",),
     "MAR-EMB2": ("emberton ii", "emberton 2"),
     "BASEUS-STAND": (
         "do laptop",
@@ -121,6 +123,50 @@ _ACCESSORY_REJECT_TOKENS = (
 _SPEC_OR_ACCESSORY_TOKENS = ("keycap", "switch")
 
 _KNOWN_BRANDS: frozenset[str] = frozenset(normalize_name(row[2]) for row in SKUS_SEED)
+_BRAND_WORD_PATTERNS: dict[str, re.Pattern[str]] = {
+    b: re.compile(rf"\b{re.escape(b)}\b") for b in _KNOWN_BRANDS
+}
+_TAPO_WORD_RE = re.compile(r"\btapo\b")
+
+
+def _build_sku_match_prep() -> tuple[dict[str, Any], ...]:
+    prepared: list[dict[str, Any]] = []
+    for sku, name, brand, model, cat, _, ref_price, _, _, _ in SKUS_SEED:
+        model_norm = normalize_name(model)
+        brand_erp_norm = normalize_name(brand)
+        model_tokens = model_norm.split()
+        compact_model = "".join(model_tokens)
+        prepared.append(
+            {
+                "sku": sku,
+                "name_norm": normalize_name(name),
+                "brand_erp_norm": brand_erp_norm,
+                "brand_re": _BRAND_WORD_PATTERNS[brand_erp_norm],
+                "model": model,
+                "model_norm": model_norm,
+                "cat": cat,
+                "ref_price": float(ref_price),
+                "token_res": tuple(re.compile(rf"\b{re.escape(t)}\b") for t in model_tokens),
+                "compact_re": (
+                    re.compile(rf"\b{re.escape(compact_model)}\b")
+                    if len(model_tokens) >= 2 and len(compact_model) >= 4
+                    else None
+                ),
+                "aliases": _MODEL_MATCH_ALIASES.get(sku, ()),
+            }
+        )
+    return tuple(prepared)
+
+
+_SKU_MATCH_PREP = _build_sku_match_prep()
+
+
+def _similarity_norm(a_norm: str, b_norm: str) -> float:
+    if not a_norm or not b_norm:
+        return 0.0
+    if fuzz is not None:
+        return float(fuzz.token_set_ratio(a_norm, b_norm))
+    return SequenceMatcher(None, a_norm, b_norm).ratio() * 100.0
 
 _LAZADA_URLS: tuple[tuple[str, str], ...] = (
     (
@@ -1244,43 +1290,50 @@ def _match_observation_to_sku(obs: dict[str, Any]) -> tuple[str | None, str, flo
     best_score = 0.0
     best_model: str | None = None
 
-    for sku, name, brand, model, cat, _, ref_price, _, _, _ in SKUS_SEED:
-        model_norm = normalize_name(model)
-        brand_erp_norm = normalize_name(brand)
-        if brand_norm and brand_norm != brand_erp_norm and brand_erp_norm not in brand_norm:
+    for item in _SKU_MATCH_PREP:
+        sku = item["sku"]
+        brand_erp_norm = item["brand_erp_norm"]
+        brand_matches_alias = sku == "TPLINK-C210" and brand_norm == "tapo"
+        if (
+            brand_norm
+            and brand_norm != brand_erp_norm
+            and brand_erp_norm not in brand_norm
+            and not brand_matches_alias
+        ):
             continue
-        brand_in_title = bool(re.search(rf"\b{re.escape(brand_erp_norm)}\b", title_norm))
-        brand_present = brand_in_title or brand_norm == brand_erp_norm
+        brand_in_title = bool(item["brand_re"].search(title_norm))
+        tapo_in_title = sku == "TPLINK-C210" and bool(_TAPO_WORD_RE.search(title_norm))
+        brand_present = (
+            brand_in_title
+            or brand_norm == brand_erp_norm
+            or brand_matches_alias
+            or tapo_in_title
+        )
         if not brand_present:
             other_brand_in_title = any(
-                b != brand_erp_norm and re.search(rf"\b{re.escape(b)}\b", title_norm)
-                for b in _KNOWN_BRANDS
+                b != brand_erp_norm and pat.search(title_norm)
+                for b, pat in _BRAND_WORD_PATTERNS.items()
             )
             if other_brand_in_title:
                 continue
-        if _is_likely_accessory(title_norm, cat, model_norm, sku=sku):
+        if _is_likely_accessory(title_norm, item["cat"], item["model_norm"], sku=sku):
             continue
 
-        ratio = eff_price / float(ref_price)
+        ratio = eff_price / item["ref_price"]
         if not (0.35 <= ratio <= 2.35):
             continue
 
-        model_tokens = model_norm.split()
-        compact_model = "".join(model_tokens)
+        token_res = item["token_res"]
+        compact_re = item["compact_re"]
         exact_model = bool(
-            model_tokens
+            token_res
             and (
-                all(re.search(rf"\b{re.escape(tok)}\b", title_norm) for tok in model_tokens)
-                or (
-                    len(model_tokens) >= 2
-                    and len(compact_model) >= 4
-                    and re.search(rf"\b{re.escape(compact_model)}\b", title_norm)
-                )
+                all(pat.search(title_norm) for pat in token_res)
+                or (compact_re is not None and compact_re.search(title_norm))
             )
         )
-        aliases = _MODEL_MATCH_ALIASES.get(sku, ())
-        alias_hit = any(alias in title_norm for alias in aliases)
-        sim = similarity(name, obs["raw_title"])
+        alias_hit = any(alias in title_norm for alias in item["aliases"])
+        sim = _similarity_norm(item["name_norm"], title_norm)
         bonus = (
             24.0
             if (exact_model or alias_hit) and brand_present
@@ -1291,11 +1344,13 @@ def _match_observation_to_sku(obs: dict[str, Any]) -> tuple[str | None, str, flo
         if score > best_score and ((exact_model or alias_hit) and brand_present or sim >= 84.0):
             best_score = score
             best_sku = sku
-            best_model = model
+            best_model = item["model"]
 
     if best_sku is not None and best_score >= 78.0:
         return best_sku, "AUTO_MATCHED", round(best_score / 100.0, 2), best_model
-    return None, "NEEDS_REVIEW", round(max(0.55, best_score / 100.0), 2), best_model
+    if best_sku is not None and best_score >= 66.0:
+        return None, "NEEDS_REVIEW", round(best_score / 100.0, 2), best_model
+    return None, "REJECTED", round(max(0.30, best_score / 100.0), 2), None
 
 
 def _load_existing_snapshot_items() -> list[dict[str, Any]]:
@@ -1523,6 +1578,16 @@ def crawl_all_real_market_data(*, lazada_only: bool = False) -> dict[str, Any]:
         listed = int(item["listed_price"])
         eff = int(item["effective_price"])
         fake_warn = listed >= eff * 2
+        is_rejected = match_status == "REJECTED" and sku_code is None
+        is_outlier = False if is_rejected else fake_warn
+        if fake_warn and not is_rejected:
+            verdict = "Cảnh báo giảm giá >= 50%"
+        elif sku_code:
+            verdict = "Khớp tự động dữ liệu thật"
+        elif match_status == "NEEDS_REVIEW":
+            verdict = "Cần duyệt ghép SKU thủ công"
+        else:
+            verdict = "Ngoài danh mục 65 SKU"
         row = {
             **item,
             "sku_code": sku_code,
@@ -1530,12 +1595,8 @@ def crawl_all_real_market_data(*, lazada_only: bool = False) -> dict[str, Any]:
             "confidence": confidence,
             "match_status": match_status,
             "fake_sale_warning": fake_warn,
-            "is_outlier": fake_warn,
-            "verdict": (
-                "Cảnh báo giảm giá >= 50%"
-                if fake_warn
-                else ("Khớp tự động dữ liệu thật" if sku_code else "Chờ duyệt ghép SKU")
-            ),
+            "is_outlier": is_outlier,
+            "verdict": verdict,
         }
         enriched.append(row)
         if sku_code:
@@ -1548,6 +1609,8 @@ def crawl_all_real_market_data(*, lazada_only: bool = False) -> dict[str, Any]:
             med = vals[len(vals) // 2]
             if row["effective_price"] < med * 0.55 or row["effective_price"] > med * 1.65:
                 row["is_outlier"] = True
+                if not row["fake_sale_warning"]:
+                    row["verdict"] = "Ngoại lệ giá so với trung vị SKU"
 
     by_mp: dict[str, int] = {}
     total_history = 0
