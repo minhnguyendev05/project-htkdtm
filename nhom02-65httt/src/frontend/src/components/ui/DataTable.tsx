@@ -19,6 +19,7 @@ interface DataTableProps<T> {
   rowKey: (row: T) => string;
   caption?: string;
   emptyMessage?: string;
+  compact?: boolean;
 }
 
 export function DataTable<T>({
@@ -27,6 +28,7 @@ export function DataTable<T>({
   rowKey,
   caption,
   emptyMessage = 'Không có bản ghi phù hợp.',
+  compact = false,
 }: DataTableProps<T>) {
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [dir, setDir] = useState<'asc' | 'desc'>('asc');
@@ -61,8 +63,13 @@ export function DataTable<T>({
     a === 'right' ? 'text-right' : a === 'center' ? 'text-center' : 'text-left';
 
   return (
-    <div className="w-full overflow-x-auto">
-      <table className="w-full min-w-[720px] border-collapse text-sm">
+    <div className="relative w-full overflow-x-auto">
+      <table
+        className={cn(
+          'w-full border-collapse text-sm',
+          compact ? 'min-w-full' : 'min-w-[720px]',
+        )}
+      >
         {caption ? <caption className="sr-only">{caption}</caption> : null}
         <thead>
           <tr className="border-b border-border">
@@ -76,7 +83,8 @@ export function DataTable<T>({
                     active ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'
                   }
                   className={cn(
-                    'bg-surface-subtle px-4 py-2.5 text-xs font-medium whitespace-nowrap text-muted',
+                    'bg-surface-subtle text-xs font-medium whitespace-nowrap text-muted',
+                    compact ? 'px-3 py-2' : 'px-4 py-2.5',
                     alignClass(col.align),
                   )}
                 >
@@ -125,7 +133,8 @@ export function DataTable<T>({
                   <td
                     key={col.key}
                     className={cn(
-                      'px-4 py-3 align-middle text-ink',
+                      'align-middle text-ink',
+                      compact ? 'px-3 py-2.5 text-xs' : 'px-4 py-3',
                       alignClass(col.align),
                       col.className,
                     )}

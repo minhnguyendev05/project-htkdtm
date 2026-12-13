@@ -18,8 +18,7 @@ import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
 import { useAsync } from '@/hooks/useAsync';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
-  collectedMeta,
-  collectedStats,
+  getCompetitorStats,
   listCollectedCompetitorPrices,
 } from '@/mocks/api';
 import { dateTime, money, percent, quantity } from '@/lib/format';
@@ -60,26 +59,31 @@ export function CompetitorCollectedPage() {
 
   const { data, loading, error, reload } = useAsync(
     () =>
-      listCollectedCompetitorPrices({
-        q,
-        categoryId: categoryId || undefined,
-        matchStatus: matchStatus || undefined,
-        page,
-        pageSize: 12,
-      }),
+      Promise.all([
+        listCollectedCompetitorPrices({
+          q,
+          categoryId: categoryId || undefined,
+          matchStatus: matchStatus || undefined,
+          page,
+          pageSize: 12,
+        }),
+        getCompetitorStats(),
+      ]).then(([paged, globalStats]) => ({ paged, globalStats })),
     [q, categoryId, matchStatus, page],
   );
 
-  const meta = collectedMeta();
-  const stats = collectedStats();
-  const outlierCount = stats.outlierCount;
+  const pageData = data?.paged;
+  const globalStats = data?.globalStats;
+  const marketplaceCount = globalStats
+    ? Object.keys(globalStats.marketplaceCounts).length
+    : 4;
 
   const columns: Column<CollectedCompetitorPrice>[] = [
     {
       key: 'title',
       header: 'Sản phẩm (bấm xem chi tiết)',
       render: (r) => (
-        <div className="min-w-0 max-w-md">
+        <div className="min-w-0 max-w-xs xl:max-w-sm">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -217,23 +221,40 @@ export function CompetitorCollectedPage() {
             <StatusPill tone="neutral">LIVE POSTGRES</StatusPill>
             <StatusPill tone="success">
               <Database className="size-3" aria-hidden="true" />
-              {meta.marketplaceCode} · {quantity(meta.total)} bản ghi
+              ĐA SÀN · {quantity(globalStats?.total ?? 0)} bản ghi
             </StatusPill>
           </>
         }
       />
 
       <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard label="Tổng bản ghi" value={quantity(data?.meta.total ?? meta.total)} hint={`Cập nhật ${dateTime(meta.collectedAt)}`} />
-        <KpiCard label="Số sàn (trang này)" value={quantity(stats.categoryCount)} hint="Shopee · Tiki · Lazada · Web" />
         <KpiCard
-          label="Outlier (trang này)"
-          value={quantity(outlierCount)}
+          label="Tổng bản ghi toàn hệ thống"
+          value={quantity(globalStats?.total ?? 0)}
+          hint={
+            globalStats?.latestObservedAt
+              ? `Cập nhật ${dateTime(globalStats.latestObservedAt)}`
+              : 'PostgreSQL / Crawler API'
+          }
+        />
+        <KpiCard
+          label="Đã khớp SKU & Sàn phủ"
+          value={quantity(globalStats?.matchedCount ?? 0)}
+          tone="success"
+          hint={`${marketplaceCount} sàn · ${quantity(globalStats?.needsReviewCount ?? 0)} chờ duyệt`}
+        />
+        <KpiCard
+          label="Outlier & Sale ảo (toàn DB)"
+          value={`${quantity(globalStats?.outlierCount ?? 0)} / ${quantity(globalStats?.fakeSaleCount ?? 0)}`}
           tone="warning"
-          hint="Giá lệch bất thường bị loại khỏi trung vị"
+          hint="Outlier bị loại / Giảm ≥50% toàn hệ thống"
           icon={<TriangleAlert className="size-4" />}
         />
-        <KpiCard label="Nguồn" value="Đa sàn + Extension" hint="Tiki · LichSuGia · MemoryZone · Clipper" />
+        <KpiCard
+          label="Nguồn"
+          value="Đa sàn + Extension"
+          hint="Shopee · Website · Tiki · Lazada · Clipper"
+        />
       </div>
 
       <Card>
@@ -284,23 +305,24 @@ export function CompetitorCollectedPage() {
           </Select>
         </div>
 
-        {loading && !data ? (
+        {loading && !pageData ? (
           <LoadingState />
-        ) : error || !data ? (
+        ) : error || !pageData ? (
           <ErrorState message={error ?? 'Không tải được dữ liệu thu thập.'} onRetry={reload} />
         ) : (
           <>
             <DataTable
               columns={columns}
-              rows={data.data}
+              rows={pageData.data}
               rowKey={(r) => r.id}
               caption="Dữ liệu đối thủ thu thập"
               emptyMessage="Không có bản ghi phù hợp."
+              compact
             />
             <Pagination
-              page={data.meta.page}
-              totalPages={data.meta.totalPages}
-              total={data.meta.total}
+              page={pageData.meta.page}
+              totalPages={pageData.meta.totalPages}
+              total={pageData.meta.total}
               onPage={setPage}
             />
           </>

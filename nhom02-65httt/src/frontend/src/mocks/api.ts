@@ -10,19 +10,25 @@ import type {
   Channel,
   ChannelFee,
   ChannelListing,
+  ClosedLoopSummary,
   Competitor,
   CompetitorPrice,
+  CompetitorStats,
   DashboardSummary,
   ExecutionRun,
   Explanation,
   InventoryBalance,
+  ModelRunItem,
+  ModelRunSummary,
   PageMeta,
   Paged,
   PricingJob,
   PricingRule,
   PricingSchedule,
+  PricingSimulateResult,
   Product,
   Recommendation,
+  Role,
   Supplier,
   User,
 } from '@/types/domain';
@@ -36,7 +42,6 @@ import {
 export const MAX_ATTEMPTS = 3;
 /** BUSINESS_RULES §6 — no automatic change larger than 20% without review. */
 export const MAX_PRICE_CHANGE_PCT = 0.2;
-const COMPETITOR_MAX_AGE_HOURS = 24;
 
 function defaultMeta(total = 0, page = 1, pageSize = 10): PageMeta {
   return {
@@ -47,17 +52,6 @@ function defaultMeta(total = 0, page = 1, pageSize = 10): PageMeta {
   };
 }
 
-function paginateLocal<T>(items: T[], page = 1, pageSize = 10): Paged<T> {
-  const total = items.length;
-  const meta = defaultMeta(total, page, pageSize);
-  const safePage = Math.min(Math.max(1, page), meta.totalPages);
-  const start = (safePage - 1) * pageSize;
-  return {
-    data: items.slice(start, start + pageSize),
-    meta: { ...meta, page: safePage },
-  };
-}
-
 function mapProduct(raw: Record<string, unknown>): Product {
   const cb = (raw.costBreakdown as Record<string, unknown> | undefined) ?? {};
   return {
@@ -65,6 +59,8 @@ function mapProduct(raw: Record<string, unknown>): Product {
     skuCode: String(raw.skuCode),
     name: String(raw.name),
     variantName: (raw.variantName as string | null) ?? null,
+    brand: (raw.brand as string | null) ?? null,
+    modelCode: (raw.modelCode as string | null) ?? null,
     categoryId: String(raw.categoryId),
     categoryName: String(raw.categoryName ?? ''),
     unit: String(raw.unit ?? 'Cái'),
@@ -310,9 +306,121 @@ export async function listSuppliers(): Promise<Supplier[]> {
   return res.data;
 }
 
+export async function createProduct(body: {
+  skuCode: string;
+  name: string;
+  variantName?: string | null;
+  brand?: string | null;
+  modelCode?: string | null;
+  categoryId: string;
+  primarySupplierId?: string | null;
+  unit?: string;
+  currentPrice: number;
+  purchaseCost?: number;
+  inboundCost?: number;
+  packagingCost?: number;
+  otherCost?: number;
+  onHandQty?: number;
+  reorderPoint?: number;
+}): Promise<Product> {
+  const res = await apiRequest<Record<string, unknown>>('/products', {
+    method: 'POST',
+    body,
+  });
+  return mapProduct(res.data);
+}
+
+export async function updateProduct(
+  productId: string,
+  body: {
+    name?: string;
+    variantName?: string | null;
+    brand?: string | null;
+    modelCode?: string | null;
+    categoryId?: string;
+    primarySupplierId?: string | null;
+    unit?: string;
+    currentPrice?: number;
+    status?: Product['status'];
+  },
+): Promise<Product> {
+  const res = await apiRequest<Record<string, unknown>>(`/products/${productId}`, {
+    method: 'PATCH',
+    body,
+  });
+  return mapProduct(res.data);
+}
+
+export async function updateProductCosts(
+  productId: string,
+  body: {
+    purchaseCost: number;
+    inboundCost: number;
+    packagingCost: number;
+    otherCost: number;
+  },
+): Promise<Product> {
+  const res = await apiRequest<Record<string, unknown>>(`/products/${productId}/costs`, {
+    method: 'PATCH',
+    body,
+  });
+  return mapProduct(res.data);
+}
+
+export async function createSupplier(body: {
+  supplierCode: string;
+  name: string;
+  contactName?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  leadTimeDays?: number;
+  status?: Supplier['status'];
+}): Promise<Supplier> {
+  const res = await apiRequest<Supplier>('/suppliers', {
+    method: 'POST',
+    body,
+  });
+  return res.data;
+}
+
+export async function updateSupplier(
+  supplierId: string,
+  body: {
+    name?: string;
+    contactName?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    leadTimeDays?: number;
+    status?: Supplier['status'];
+  },
+): Promise<Supplier> {
+  const res = await apiRequest<Supplier>(`/suppliers/${supplierId}`, {
+    method: 'PATCH',
+    body,
+  });
+  return res.data;
+}
+
 export async function listInventory(q = ''): Promise<InventoryBalance[]> {
   const res = await apiRequest<InventoryBalance[]>('/inventory', {
     params: { q: q.trim() || undefined, pageSize: 200 },
+  });
+  return res.data;
+}
+
+export async function updateInventory(
+  productId: string,
+  body: {
+    warehouseName?: string;
+    onHandQty?: number;
+    reservedQty?: number;
+    reorderPoint?: number;
+    daysOfSupply?: number;
+  },
+): Promise<InventoryBalance> {
+  const res = await apiRequest<InventoryBalance>(`/inventory/${productId}`, {
+    method: 'PATCH',
+    body,
   });
   return res.data;
 }
@@ -369,9 +477,41 @@ export async function listChannelListings(params: {
   };
 }
 
-export async function listChannelFees(): Promise<ChannelFee[]> {
-  const res = await apiRequest<Record<string, unknown>[]>('/channel-fees');
-  return res.data.map((f) => ({
+export async function createChannelListing(body: {
+  productId: string;
+  channelId: string;
+  externalListingId: string;
+  externalSku: string;
+  externalUrl?: string | null;
+  currentPrice: number;
+  syncStatus?: ChannelListing['syncStatus'];
+}): Promise<ChannelListing> {
+  const res = await apiRequest<Record<string, unknown>>('/channel-listings', {
+    method: 'POST',
+    body,
+  });
+  return mapListing(res.data);
+}
+
+export async function updateChannelListing(
+  listingId: string,
+  body: {
+    externalListingId?: string;
+    externalSku?: string;
+    externalUrl?: string | null;
+    currentPrice?: number;
+    syncStatus?: ChannelListing['syncStatus'];
+  },
+): Promise<ChannelListing> {
+  const res = await apiRequest<Record<string, unknown>>(`/channel-listings/${listingId}`, {
+    method: 'PATCH',
+    body,
+  });
+  return mapListing(res.data);
+}
+
+function mapChannelFee(f: Record<string, unknown>): ChannelFee {
+  return {
     channelId: String(f.channelId),
     channelName: String(f.channelName),
     totalRate: num(f.totalRate),
@@ -385,14 +525,51 @@ export async function listChannelFees(): Promise<ChannelFee[]> {
           verified: Boolean(c.verified),
         }))
       : [],
-  }));
+  };
+}
+
+export async function listChannelFees(): Promise<ChannelFee[]> {
+  const res = await apiRequest<Record<string, unknown>[]>('/channel-fees');
+  return res.data.map(mapChannelFee);
+}
+
+export async function updateChannelFees(
+  channelId: string,
+  body: {
+    platformFeeRate: number;
+    paymentFeeRate: number;
+    serviceFeeRate: number;
+    source?: string;
+  },
+): Promise<ChannelFee> {
+  const res = await apiRequest<Record<string, unknown>>(`/channels/${channelId}/fees`, {
+    method: 'PATCH',
+    body,
+  });
+  return mapChannelFee(res.data);
 }
 
 /* --- Competitors & Crawled Data ------------------------------------------ */
 
-export async function listCompetitors(): Promise<Competitor[]> {
-  const res = await apiRequest<Record<string, unknown>[]>('/competitors');
-  return res.data.map((c) => ({
+export async function listCompetitors(params: {
+  q?: string;
+  marketplace?: string;
+  status?: 'TRACKING' | 'PAUSED' | '';
+  page?: number;
+  pageSize?: number;
+} = {}): Promise<Paged<Competitor>> {
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 15;
+  const res = await apiRequest<Record<string, unknown>[], PageMeta>('/competitors', {
+    params: {
+      q: params.q?.trim() || undefined,
+      marketplaceCode: params.marketplace || undefined,
+      status: params.status || undefined,
+      page,
+      pageSize,
+    },
+  });
+  const mapped: Competitor[] = res.data.map((c) => ({
     id: String(c.id),
     name: String(c.name),
     marketplaceCode: String(c.marketplaceCode ?? ''),
@@ -401,6 +578,45 @@ export async function listCompetitors(): Promise<Competitor[]> {
     listingCount: nullableNum(c.listingCount) ?? undefined,
     shopRating: nullableNum(c.shopRating),
   }));
+  return {
+    data: mapped,
+    meta: res.meta ?? defaultMeta(mapped.length, page, pageSize),
+  };
+}
+
+export async function getCompetitorStats(): Promise<CompetitorStats> {
+  const res = await apiRequest<Record<string, unknown>>('/competitor-prices/stats');
+  const d = res.data;
+  return {
+    total: num(d.total),
+    matchedCount: num(d.matchedCount),
+    needsReviewCount: num(d.needsReviewCount),
+    rejectedCount: num(d.rejectedCount),
+    outlierCount: num(d.outlierCount),
+    fakeSaleCount: num(d.fakeSaleCount),
+    staleCount: num(d.staleCount),
+    marketplaceCounts: (d.marketplaceCounts as Record<string, number>) ?? {},
+    latestObservedAt: (d.latestObservedAt as string | null) ?? null,
+  };
+}
+
+export async function runCrawler(body: {
+  adapterName: 'tiki' | 'lazada' | 'retail_html' | 'giarevn' | 'price_history';
+  keyword?: string;
+  limit?: number;
+  url?: string;
+  productUrl?: string;
+  productId?: string;
+  skuCode?: string;
+}): Promise<{ taskId: string; adapterName: string; status: string }> {
+  const res = await apiRequest<{ taskId: string; adapterName: string; status: string }>(
+    '/crawler/run',
+    {
+      method: 'POST',
+      body,
+    },
+  );
+  return res.data;
 }
 
 export async function listCompetitorPrices(params: {
@@ -412,31 +628,23 @@ export async function listCompetitorPrices(params: {
   page?: number;
   pageSize?: number;
 }): Promise<Paged<CompetitorPrice>> {
-  const needsClientStale = Boolean(params.staleOnly);
   const res = await apiRequest<Record<string, unknown>[], PageMeta>('/competitor-prices', {
     params: {
       q: params.q?.trim() || undefined,
       marketplaceCode: params.marketplace || undefined,
       sourceType: params.sourceType || undefined,
       matchStatus: params.matchStatus || undefined,
-      page: needsClientStale ? 1 : (params.page ?? 1),
-      pageSize: needsClientStale ? 100 : (params.pageSize ?? 10),
+      staleOnly: params.staleOnly ? true : undefined,
+      page: params.page ?? 1,
+      pageSize: params.pageSize ?? 10,
     },
   });
 
   const mapped = res.data.map(mapCompetitorPrice);
-  if (!needsClientStale) {
-    return {
-      data: mapped,
-      meta: res.meta ?? defaultMeta(mapped.length, params.page, params.pageSize),
-    };
-  }
-
-  const filtered = mapped.filter((p) => {
-    const ageHours = (Date.now() - new Date(p.observedAt).getTime()) / 36e5;
-    return ageHours > COMPETITOR_MAX_AGE_HOURS;
-  });
-  return paginateLocal(filtered, params.page ?? 1, params.pageSize ?? 10);
+  return {
+    data: mapped,
+    meta: res.meta ?? defaultMeta(mapped.length, params.page, params.pageSize),
+  };
 }
 
 /* --- Recommendations & Approvals ----------------------------------------- */
@@ -474,15 +682,21 @@ export async function updateRecommendationStatus(
   id: string,
   status: Recommendation['status'],
   reason?: string,
+  adjustedPrice?: number,
 ): Promise<void> {
   if (status === 'PENDING_APPROVAL') {
     await apiRequest(`/recommendations/${id}/submit`, { method: 'POST' });
     return;
   }
   if (status === 'APPROVED') {
+    const body: Record<string, unknown> = {};
+    if (reason) body.reason = reason;
+    if (adjustedPrice !== undefined && Number.isFinite(adjustedPrice) && adjustedPrice > 0) {
+      body.adjustedPrice = adjustedPrice;
+    }
     await apiRequest(`/recommendations/${id}/approve`, {
       method: 'POST',
-      body: reason ? { reason } : {},
+      body,
     });
     return;
   }
@@ -514,6 +728,8 @@ export async function listRules(): Promise<PricingRule[]> {
     ruleType: r.ruleType as PricingRule['ruleType'],
     priority: num(r.priority),
     scopeLabel: String(r.scopeLabel),
+    categoryId: (r.categoryId as string | null) ?? null,
+    channelId: (r.channelId as string | null) ?? null,
     minMargin: num(r.minMargin),
     maxPriceChangePct: num(r.maxPriceChangePct),
     approvalRequired: Boolean(r.approvalRequired),
@@ -521,6 +737,61 @@ export async function listRules(): Promise<PricingRule[]> {
     startsAt: String(r.startsAt),
     endsAt: (r.endsAt as string | null) ?? null,
   }));
+}
+
+export async function createRule(body: {
+  name: string;
+  ruleType: PricingRule['ruleType'];
+  priority: number;
+  scopeLabel: string;
+  categoryId?: string | null;
+  channelId?: string | null;
+  minMargin: number;
+  maxPriceChangePct: number;
+  approvalRequired: boolean;
+  status: PricingRule['status'];
+  startsAt: string;
+  endsAt?: string | null;
+}): Promise<PricingRule> {
+  const res = await apiRequest<Record<string, unknown>>('/pricing-rules', {
+    method: 'POST',
+    body,
+  });
+  const r = res.data;
+  return {
+    id: String(r.id),
+    name: String(r.name),
+    ruleType: r.ruleType as PricingRule['ruleType'],
+    priority: num(r.priority),
+    scopeLabel: String(r.scopeLabel),
+    categoryId: (r.categoryId as string | null) ?? null,
+    channelId: (r.channelId as string | null) ?? null,
+    minMargin: num(r.minMargin),
+    maxPriceChangePct: num(r.maxPriceChangePct),
+    approvalRequired: Boolean(r.approvalRequired),
+    status: r.status as PricingRule['status'],
+    startsAt: String(r.startsAt),
+    endsAt: (r.endsAt as string | null) ?? null,
+  };
+}
+
+export async function updateRule(
+  id: string,
+  body: {
+    name?: string;
+    ruleType?: PricingRule['ruleType'];
+    priority?: number;
+    scopeLabel?: string;
+    minMargin?: number;
+    maxPriceChangePct?: number;
+    approvalRequired?: boolean;
+    status?: PricingRule['status'];
+  },
+): Promise<void> {
+  await apiRequest(`/pricing-rules/${id}`, {
+    method: 'PATCH',
+    body,
+  });
 }
 
 export async function setRuleStatus(
@@ -576,6 +847,146 @@ export async function listAuditLogs(page = 1, pageSize = 10): Promise<Paged<Audi
 export async function listUsers(): Promise<User[]> {
   const res = await apiRequest<User[]>('/users', { params: { pageSize: 100 } });
   return res.data;
+}
+
+export async function createUser(body: {
+  email: string;
+  fullName: string;
+  password: string;
+  role: Role;
+}): Promise<User> {
+  const res = await apiRequest<User>('/users', {
+    method: 'POST',
+    body,
+  });
+  return res.data;
+}
+
+export async function updateUser(
+  userId: string,
+  body: {
+    fullName?: string;
+    role?: Role;
+    isActive?: boolean;
+  },
+): Promise<User> {
+  const res = await apiRequest<User>(`/users/${userId}`, {
+    method: 'PATCH',
+    body,
+  });
+  return res.data;
+}
+
+/* --- AI / ML Lab, Digital Twin & Closed-Loop Evaluation ------------------ */
+
+function mapModelRun(r: Record<string, unknown>): ModelRunItem {
+  return {
+    id: String(r.id),
+    modelName: String(r.modelName),
+    modelVersion: String(r.modelVersion),
+    algorithmType: String(r.algorithmType),
+    featureColumnsJson: Array.isArray(r.featureColumnsJson)
+      ? (r.featureColumnsJson as string[])
+      : [],
+    trainSamples: num(r.trainSamples),
+    testSamples: num(r.testSamples),
+    mae: num(r.mae),
+    rmse: num(r.rmse),
+    artifactPath: (r.artifactPath as string | null) ?? null,
+    trainedAt: String(r.trainedAt ?? ''),
+  };
+}
+
+export async function getModelRunsSummary(): Promise<ModelRunSummary> {
+  const res = await apiRequest<Record<string, unknown>>('/pricing/model-runs/summary');
+  const d = res.data;
+  return {
+    bestModelName: (d.bestModelName as string | null) ?? null,
+    bestAlgorithmType: (d.bestAlgorithmType as string | null) ?? null,
+    rmseImprovementPct: nullableNum(d.rmseImprovementPct),
+    latestRuns: Array.isArray(d.latestRuns)
+      ? (d.latestRuns as Record<string, unknown>[]).map(mapModelRun)
+      : [],
+  };
+}
+
+export async function listModelRuns(pageSize = 20): Promise<ModelRunItem[]> {
+  const res = await apiRequest<Record<string, unknown>[]>('/pricing/model-runs', {
+    params: { page: 1, pageSize },
+  });
+  return res.data.map(mapModelRun);
+}
+
+export async function trainModelRuns(body: {
+  productId?: string;
+  channelId?: string;
+  splitRatio?: number;
+} = {}): Promise<ModelRunItem[]> {
+  const res = await apiRequest<Record<string, unknown>[]>('/pricing/model-runs/train', {
+    method: 'POST',
+    body,
+  });
+  return res.data.map(mapModelRun);
+}
+
+export async function simulatePricing(body: {
+  skuId: string;
+  channelId: string;
+  targetMargin: number;
+  elasticity: number;
+}): Promise<PricingSimulateResult> {
+  const res = await apiRequest<Record<string, unknown>>('/pricing/simulate', {
+    method: 'POST',
+    body,
+  });
+  const d = res.data;
+  return {
+    skuId: String(d.skuId),
+    skuCode: String(d.skuCode),
+    productName: String(d.productName),
+    channelId: String(d.channelId),
+    channelName: String(d.channelName),
+    currentPrice: num(d.currentPrice),
+    floorPrice: nullableNum(d.floorPrice),
+    competitorMedian: nullableNum(d.competitorMedian),
+    optimalPrice: nullableNum(d.optimalPrice),
+    points: Array.isArray(d.points)
+      ? (d.points as Record<string, unknown>[]).map((pt) => ({
+          price: num(pt.price),
+          aboveFloor: Boolean(pt.aboveFloor),
+          predictedDemand: num(pt.predictedDemand),
+          expectedRevenue: num(pt.expectedRevenue),
+          expectedProfit: num(pt.expectedProfit),
+          expectedMargin: num(pt.expectedMargin),
+          competitorGapPct: nullableNum(pt.competitorGapPct),
+        }))
+      : [],
+  };
+}
+
+export async function getClosedLoopEvaluations(windowDays = 14): Promise<ClosedLoopSummary> {
+  const res = await apiRequest<Record<string, unknown>>('/pricing/evaluations', {
+    params: { windowDays },
+  });
+  const d = res.data;
+  return {
+    evaluatedCount: num(d.evaluatedCount),
+    mae: num(d.mae),
+    withinToleranceCount: num(d.withinToleranceCount),
+    items: Array.isArray(d.items)
+      ? (d.items as Record<string, unknown>[]).map((it) => ({
+          recommendationId: String(it.recommendationId),
+          skuCode: String(it.skuCode),
+          channelName: String(it.channelName),
+          recommendedPrice: num(it.recommendedPrice),
+          predictedDemand: num(it.predictedDemand),
+          actualAvgDailyDemand: num(it.actualAvgDailyDemand),
+          absoluteError: num(it.absoluteError),
+          percentageError: num(it.percentageError),
+          salesDaysObserved: num(it.salesDaysObserved),
+        }))
+      : [],
+  };
 }
 
 /* --- Smart Pricing (Preview, Batch Run, Jobs & Schedules) ---------------- */
@@ -868,4 +1279,28 @@ export async function listCollectedCompetitorPrices(params: {
     data: mapped,
     meta: res.meta ?? defaultMeta(mapped.length, page, pageSize),
   };
+}
+
+export type SupersetDashboardSlug =
+  | 'erp-profitability'
+  | 'erp-competitors'
+  | 'erp-pricing-strategy';
+
+export interface SupersetGuestToken {
+  slug: SupersetDashboardSlug;
+  title: string;
+  dashboardId: number;
+  embeddedId: string;
+  supersetUrl: string;
+  token: string;
+}
+
+export async function fetchSupersetGuestToken(
+  slug: SupersetDashboardSlug,
+): Promise<SupersetGuestToken> {
+  const res = await apiRequest<SupersetGuestToken>('/bi/superset/guest-token', {
+    method: 'POST',
+    body: { slug },
+  });
+  return res.data;
 }

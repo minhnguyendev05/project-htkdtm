@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { SupersetEmbed } from '@/components/bi/SupersetEmbed';
 import {
   Bar,
   BarChart,
@@ -125,21 +125,8 @@ export function BiProfitabilityPage() {
     <>
       <PageHeader
         title="BI · Lợi nhuận"
-        description="Lợi nhuận đóng góp ước tính theo cấu hình phí và giá vốn. Không phải lợi nhuận kế toán."
-        actions={
-          <>
-            <DemoBadge />
-            <a
-              href="http://localhost:8088"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-control)] border border-border bg-surface px-3 text-xs font-medium text-primary hover:bg-surface-subtle"
-            >
-              Mở Superset BI
-              <ExternalLink className="size-3.5" aria-hidden="true" />
-            </a>
-          </>
-        }
+        description="Lợi nhuận đóng góp ước tính theo cấu hình phí và giá vốn, kèm bảng Apache Superset BI nhúng trực tiếp."
+        actions={<DemoBadge />}
       />
 
       <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -150,7 +137,7 @@ export function BiProfitabilityPage() {
           id="bi-window"
           value={windowDays}
           onChange={(e) => setWindowDays(e.target.value as '7' | '14')}
-          className="h-8 w-40"
+          className="h-8 w-44 shrink-0 whitespace-nowrap"
         >
           <option value="7">7 ngày gần nhất</option>
           <option value="14">14 ngày gần nhất</option>
@@ -172,7 +159,7 @@ export function BiProfitabilityPage() {
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
         <Card className="xl:col-span-2">
-          <CardHeader title="Lợi nhuận theo kênh" subtitle="VND · DEMO" />
+          <CardHeader title="Lợi nhuận theo kênh" subtitle="VND · UCI Sales" />
           <CardBody>
             <ChartSurface
               label="Biểu đồ lợi nhuận ước tính theo kênh bán"
@@ -270,9 +257,18 @@ export function BiProfitabilityPage() {
             rows={ranked.slice(0, 6)}
             rowKey={(p) => p.id}
             caption="SKU theo biên lợi nhuận"
+            compact
           />
         </Card>
       </div>
+
+      <SupersetEmbed
+        className="mt-6"
+        slug="erp-profitability"
+        title="Apache Superset · 1. Tổng quan Lợi nhuận & Biên"
+        subtitle="Biểu đồ tương tác trực tiếp từ PostgreSQL Star Schema (vw_bi_sales_profitability)"
+        height={760}
+      />
     </>
   );
 }

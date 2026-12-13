@@ -16,6 +16,7 @@ import {
   DemoBadge,
   ErrorState,
   Field,
+  Input,
   LoadingState,
   PageHeader,
   Select,
@@ -62,6 +63,7 @@ export function RecommendationDetailPage() {
 
   const [dialog, setDialog] = useState<null | 'approve' | 'reject'>(null);
   const [reason, setReason] = useState('');
+  const [adjustedPrice, setAdjustedPrice] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'success' | 'danger'; text: string } | null>(
     null,
@@ -281,7 +283,7 @@ export function RecommendationDetailPage() {
                   onClick={() =>
                     run(
                       () => updateRecommendationStatus(data.id, 'PENDING_APPROVAL'),
-                      'Đã gửi duyệt (DEMO). Người có quyền duyệt sẽ nhận được đề xuất này.',
+                      'Đã gửi duyệt. Người có quyền duyệt sẽ nhận được đề xuất này.',
                     )
                   }
                 >
@@ -291,21 +293,21 @@ export function RecommendationDetailPage() {
               ) : null}
               {canApprove ? (
                 <>
-                  <Button variant="primary" className="w-full" onClick={() => setDialog('approve')}>
+                  <Button
+                    variant="primary"
+                    className="w-full"
+                    onClick={() => {
+                      setAdjustedPrice(String(data.recommendedPrice));
+                      setReason('');
+                      setDialog('approve');
+                    }}
+                  >
                     <Check className="size-4" aria-hidden="true" />
                     Duyệt đề xuất
                   </Button>
                   <Button variant="danger" className="w-full" onClick={() => setDialog('reject')}>
                     <X className="size-4" aria-hidden="true" />
                     Từ chối
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    className="w-full"
-                    disabled
-                    title="Chưa khả dụng trong bản demo — revision cần API mới"
-                  >
-                    Yêu cầu chỉnh sửa
                   </Button>
                 </>
               ) : null}
@@ -372,20 +374,35 @@ export function RecommendationDetailPage() {
             <Button
               variant={dialog === 'reject' ? 'danger' : 'primary'}
               size="sm"
-              disabled={busy || (dialog === 'reject' && !reason.trim())}
-              onClick={() =>
+              disabled={
+                busy ||
+                (dialog === 'reject' && !reason.trim()) ||
+                (dialog === 'approve' &&
+                  adjustedPrice.trim() !== '' &&
+                  Number(adjustedPrice) < data.floorPrice)
+              }
+              onClick={() => {
+                const parsedAdj =
+                  dialog === 'approve' && adjustedPrice.trim() !== ''
+                    ? Number(adjustedPrice)
+                    : undefined;
+                const sendAdj =
+                  parsedAdj !== undefined && parsedAdj !== data.recommendedPrice
+                    ? parsedAdj
+                    : undefined;
                 run(
                   () =>
                     updateRecommendationStatus(
                       data.id,
                       dialog === 'reject' ? 'REJECTED' : 'APPROVED',
                       reason || undefined,
+                      sendAdj,
                     ),
                   dialog === 'reject'
-                    ? 'Đã từ chối đề xuất (DEMO).'
-                    : 'Đã duyệt đề xuất (DEMO). Bước tiếp theo: mô phỏng thực thi.',
-                )
-              }
+                    ? 'Đã từ chối đề xuất.'
+                    : 'Đã duyệt đề xuất. Bước tiếp theo: mô phỏng đồng bộ giá.',
+                );
+              }}
             >
               {busy ? 'Đang lưu…' : dialog === 'reject' ? 'Từ chối' : 'Duyệt'}
             </Button>
@@ -397,10 +414,41 @@ export function RecommendationDetailPage() {
             <Row label="SKU" value={data.skuCode} />
             <Row label="Kênh" value={data.channelName} />
             <Row label="Giá cũ" value={money(data.currentPrice)} />
+            <Row label="Giá sàn Pmin" value={money(data.floorPrice)} />
             <Row label="Giá đề xuất" value={money(data.recommendedPrice)} />
             <Row label="Thay đổi" value={signedPercent(delta, 1)} />
             <Row label="Biên sau thay đổi" value={percent(data.expectedMargin, 2)} />
           </div>
+          {dialog === 'approve' ? (
+            <>
+              <Field
+                label="Giá phê duyệt (₫) — có thể điều chỉnh ≥ giá sàn"
+                htmlFor="approve-price"
+                error={
+                  adjustedPrice.trim() !== '' && Number(adjustedPrice) < data.floorPrice
+                    ? `Không được thấp hơn giá sàn ${money(data.floorPrice)}`
+                    : undefined
+                }
+              >
+                <Input
+                  id="approve-price"
+                  type="number"
+                  min={data.floorPrice}
+                  step={1000}
+                  value={adjustedPrice}
+                  onChange={(e) => setAdjustedPrice(e.target.value)}
+                />
+              </Field>
+              <Field label="Ghi chú duyệt (tuỳ chọn)" htmlFor="approve-reason">
+                <Input
+                  id="approve-reason"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="Biên lợi nhuận đạt mục tiêu…"
+                />
+              </Field>
+            </>
+          ) : null}
           {dialog === 'reject' ? (
             <Field label="Lý do từ chối" htmlFor="reject-reason">
               <Select id="reject-reason" value={reason} onChange={(e) => setReason(e.target.value)}>

@@ -270,6 +270,20 @@ class CompetitorSummaryRead(ApiModel):
     shop_rating: Decimal | None = None
 
 
+class CompetitorStatsRead(ApiModel):
+    """Aggregated statistics across all canonical competitor observations."""
+
+    total: int
+    matched_count: int
+    needs_review_count: int
+    rejected_count: int
+    outlier_count: int
+    fake_sale_count: int
+    stale_count: int
+    marketplace_counts: dict[str, int]
+    latest_observed_at: datetime | None = None
+
+
 class CompetitorPriceRead(ApiModel):
     """Canonical competitor listing from the shared 18-table schema."""
 

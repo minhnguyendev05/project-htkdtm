@@ -185,6 +185,7 @@ CREATE TABLE IF NOT EXISTS competitor_prices (
     effective_price NUMERIC(15, 2) NULL,
     sold_count INTEGER NULL,
     rating NUMERIC(3, 2) NULL,
+    shop_rating NUMERIC(3, 2) NULL,
     confidence NUMERIC(5, 2) NOT NULL DEFAULT 1.00,
     match_status VARCHAR(24) NOT NULL DEFAULT 'AUTO_MATCHED' CHECK (
         match_status IN ('AUTO_MATCHED', 'MANUALLY_MATCHED', 'NEEDS_REVIEW', 'REJECTED')

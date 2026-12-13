@@ -316,3 +316,88 @@ def test_review_queue_rejects_match_and_is_not_repeatable(
         json={"decision": "REJECT", "reason": "Repeated decision"},
     )
     assert repeated.status_code == 409
+
+
+def test_competitors_pagination_stale_only_and_global_stats(
+    client: TestClient,
+    db_session: Session,
+    make_user,
+    auth_headers,
+) -> None:
+    from datetime import timedelta
+
+    now = datetime.now(UTC)
+    rows = [
+        CompetitorPrice(
+            product_name="Chuột M331",
+            sku_code="LOGI-M331",
+            competitor_name="Alpha Gear",
+            marketplace_code="SHOPEE",
+            source_type="API",
+            source_name="Clipper",
+            external_item_id="item-1",
+            listed_price=Decimal("400000"),
+            effective_price=Decimal("350000"),
+            match_status="AUTO_MATCHED",
+            is_outlier=False,
+            fake_sale_warning=False,
+            observed_at=now - timedelta(hours=2),
+        ),
+        CompetitorPrice(
+            product_name="Bàn phím G213",
+            competitor_name="Beta Tech",
+            marketplace_code="WEBSITE",
+            source_type="PUBLIC_PAGE",
+            source_name="CellphoneS",
+            external_item_id="item-2",
+            listed_price=Decimal("1200000"),
+            effective_price=Decimal("500000"),
+            match_status="REJECTED",
+            is_outlier=False,
+            fake_sale_warning=True,
+            observed_at=now - timedelta(hours=48),
+        ),
+        CompetitorPrice(
+            product_name="Chuột Logitech M185",
+            competitor_name="Gamma Shop",
+            marketplace_code="LAZADA",
+            source_type="PUBLIC_PAGE",
+            source_name="Lazada",
+            external_item_id="item-3",
+            listed_price=Decimal("250000"),
+            effective_price=Decimal("240000"),
+            match_status="NEEDS_REVIEW",
+            is_outlier=True,
+            fake_sale_warning=False,
+            observed_at=now - timedelta(hours=36),
+        ),
+    ]
+    db_session.add_all(rows)
+    db_session.commit()
+
+    viewer = make_user("comp-stats-viewer@erp.demo", role=Role.VIEWER)
+    headers = auth_headers(viewer)
+
+    comp_resp = client.get(
+        "/api/v1/competitors?page=1&pageSize=1&status=TRACKING",
+        headers=headers,
+    )
+    assert comp_resp.status_code == 200
+    assert comp_resp.json()["meta"]["total"] == 2
+    assert len(comp_resp.json()["data"]) == 1
+
+    stale_resp = client.get("/api/v1/competitor-prices?staleOnly=true", headers=headers)
+    assert stale_resp.status_code == 200
+    assert stale_resp.json()["meta"]["total"] == 2
+
+    stats_resp = client.get("/api/v1/competitor-prices/stats", headers=headers)
+    assert stats_resp.status_code == 200
+    stats = stats_resp.json()["data"]
+    assert stats["total"] == 3
+    assert stats["matchedCount"] == 1
+    assert stats["needsReviewCount"] == 1
+    assert stats["rejectedCount"] == 1
+    assert stats["outlierCount"] == 1
+    assert stats["fakeSaleCount"] == 1
+    assert stats["staleCount"] == 2
+    assert stats["marketplaceCounts"] == {"SHOPEE": 1, "WEBSITE": 1, "LAZADA": 1}

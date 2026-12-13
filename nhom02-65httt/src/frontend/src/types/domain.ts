@@ -40,6 +40,8 @@ export interface Product {
   skuCode: string;
   name: string;
   variantName: string | null;
+  brand?: string | null;
+  modelCode?: string | null;
   categoryId: string;
   categoryName: string;
   unit: string;
@@ -61,6 +63,7 @@ export interface Supplier {
   contactName: string | null;
   email: string | null;
   phone: string | null;
+  leadTimeDays?: number;
   skuCount: number;
   lastQuotedAt: string | null;
   status: 'ACTIVE' | 'INACTIVE';
@@ -68,12 +71,14 @@ export interface Supplier {
 
 export interface InventoryBalance {
   id: string;
+  productId?: string;
   skuCode: string;
   productName: string;
   warehouseName: string;
   onHandQty: number;
   reservedQty: number;
   reorderPoint: number;
+  daysOfSupply?: number | null;
   updatedAt: string;
 }
 
@@ -209,6 +214,8 @@ export interface PricingRule {
   ruleType: RuleType;
   priority: number;
   scopeLabel: string;
+  categoryId?: string | null;
+  channelId?: string | null;
   minMargin: number;
   maxPriceChangePct: number;
   approvalRequired: boolean;
@@ -334,6 +341,81 @@ export interface PageMeta {
 export interface Paged<T> {
   data: T[];
   meta: PageMeta;
+}
+
+export interface CompetitorStats {
+  total: number;
+  matchedCount: number;
+  needsReviewCount: number;
+  rejectedCount: number;
+  outlierCount: number;
+  fakeSaleCount: number;
+  staleCount: number;
+  marketplaceCounts: Record<string, number>;
+  latestObservedAt: string | null;
+}
+
+export interface ModelRunItem {
+  id: string;
+  modelName: string;
+  modelVersion: string;
+  algorithmType: string;
+  featureColumnsJson: string[];
+  trainSamples: number;
+  testSamples: number;
+  mae: number;
+  rmse: number;
+  artifactPath: string | null;
+  trainedAt: string;
+}
+
+export interface ModelRunSummary {
+  bestModelName: string | null;
+  bestAlgorithmType: string | null;
+  rmseImprovementPct: number | null;
+  latestRuns: ModelRunItem[];
+}
+
+export interface SimulationPoint {
+  price: number;
+  aboveFloor: boolean;
+  predictedDemand: number;
+  expectedRevenue: number;
+  expectedProfit: number;
+  expectedMargin: number;
+  competitorGapPct: number | null;
+}
+
+export interface PricingSimulateResult {
+  skuId: string;
+  skuCode: string;
+  productName: string;
+  channelId: string;
+  channelName: string;
+  currentPrice: number;
+  floorPrice: number | null;
+  competitorMedian: number | null;
+  optimalPrice: number | null;
+  points: SimulationPoint[];
+}
+
+export interface ClosedLoopItem {
+  recommendationId: string;
+  skuCode: string;
+  channelName: string;
+  recommendedPrice: number;
+  predictedDemand: number;
+  actualAvgDailyDemand: number;
+  absoluteError: number;
+  percentageError: number;
+  salesDaysObserved: number;
+}
+
+export interface ClosedLoopSummary {
+  evaluatedCount: number;
+  mae: number;
+  withinToleranceCount: number;
+  items: ClosedLoopItem[];
 }
 
 export interface ApiError {

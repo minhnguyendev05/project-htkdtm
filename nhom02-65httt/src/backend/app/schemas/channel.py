@@ -7,6 +7,8 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
+from pydantic import Field, model_validator
+
 from app.schemas.common import ApiModel
 
 
@@ -41,6 +43,22 @@ class ChannelFeeRead(ApiModel):
     effective_from: datetime
     source: str
     components: list[ChannelFeeComponentRead]
+
+
+class ChannelFeeUpdate(ApiModel):
+    """Payload to update channel percentage fee components."""
+
+    platform_fee_rate: Decimal = Field(ge=Decimal("0"), le=Decimal("0.5"))
+    payment_fee_rate: Decimal = Field(ge=Decimal("0"), le=Decimal("0.5"))
+    service_fee_rate: Decimal = Field(ge=Decimal("0"), le=Decimal("0.5"))
+    source: str | None = Field(default=None, max_length=150)
+
+    @model_validator(mode="after")
+    def _validate_total_rate(self) -> ChannelFeeUpdate:
+        total = self.platform_fee_rate + self.payment_fee_rate + self.service_fee_rate
+        if total >= Decimal("1"):
+            raise ValueError("Tổng tỷ lệ phí kênh bán phải nhỏ hơn 100%.")
+        return self
 
 
 class ConnectionTestRead(ApiModel):

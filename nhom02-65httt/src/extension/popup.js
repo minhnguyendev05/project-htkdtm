@@ -1,4 +1,4 @@
-/* Popup UI controller for ERP Smart Pricing Price Clipper v1.1. */
+/* Popup UI controller for ERP Smart Pricing Price Clipper v1.5.2. */
 (function () {
   "use strict";
 
@@ -6,6 +6,10 @@
   let currentState = null;
   let platformFilter = "";
   let matchedOnly = false;
+  let liveRefreshTimer = null;
+  let clearConfirmTimer = null;
+  let tabIsScrolling = false;
+  let dismissedRunnerAt = null;
 
   const els = {
     authStatusText: document.getElementById("authStatusText"),
@@ -21,6 +25,20 @@
     statSynced: document.getElementById("statSynced"),
     statPending: document.getElementById("statPending"),
     syncBanner: document.getElementById("syncBanner"),
+    autoRunnerBar: document.getElementById("autoRunnerBar"),
+    autoRunnerText: document.getElementById("autoRunnerText"),
+    pauseAutoBtn: document.getElementById("pauseAutoBtn"),
+    resumeAutoBtn: document.getElementById("resumeAutoBtn"),
+    stopAutoBtn: document.getElementById("stopAutoBtn"),
+    dismissAutoBtn: document.getElementById("dismissAutoBtn"),
+    autoSettingsSummary: document.getElementById("autoSettingsSummary"),
+    cfgMaxPages: document.getElementById("cfgMaxPages"),
+    cfgDelaySec: document.getElementById("cfgDelaySec"),
+    cfgPdpMode: document.getElementById("cfgPdpMode"),
+    cfgConcurrency: document.getElementById("cfgConcurrency"),
+    cfgTabStaggerSec: document.getElementById("cfgTabStaggerSec"),
+    cfgMaxPdpPerPage: document.getElementById("cfgMaxPdpPerPage"),
+    cfgOpenPdp: document.getElementById("cfgOpenPdp"),
     skuTabCount: document.getElementById("skuTabCount"),
     capturedTabCount: document.getElementById("capturedTabCount"),
     countAll: document.getElementById("countAll"),
@@ -33,11 +51,16 @@
     skuSearchInput: document.getElementById("skuSearchInput"),
     nextPlatformSelect: document.getElementById("nextPlatformSelect"),
     openNextSkuBtn: document.getElementById("openNextSkuBtn"),
+    batchSkuCountSelect: document.getElementById("batchSkuCountSelect"),
+    startSkuBatchBtn: document.getElementById("startSkuBatchBtn"),
     skuList: document.getElementById("skuList"),
     scanNowBtn: document.getElementById("scanNowBtn"),
     syncNowBtn: document.getElementById("syncNowBtn"),
     exportJsonBtn: document.getElementById("exportJsonBtn"),
     clearBtn: document.getElementById("clearBtn"),
+    smoothScrollBtn: document.getElementById("smoothScrollBtn"),
+    closePdpTabsBtn: document.getElementById("closePdpTabsBtn"),
+    startAutoTabBtn: document.getElementById("startAutoTabBtn"),
     capturedList: document.getElementById("capturedList"),
   };
 
@@ -93,9 +116,10 @@
     const keys = Object.keys(state.capturedMap || {});
     const synced = keys.filter((k) => Boolean(state.syncedKeys && state.syncedKeys[k])).length;
     const pending = keys.length - synced;
+    const pruned = Number(state.prunedSyncedCount || 0);
 
-    els.statCaptured.textContent = String(keys.length);
-    els.statSynced.textContent = String(synced);
+    els.statCaptured.textContent = String(keys.length + pruned);
+    els.statSynced.textContent = String(synced + pruned);
     els.statPending.textContent = String(pending);
     els.skuTabCount.textContent = String((state.erpSkus || []).length);
     els.capturedTabCount.textContent = String(keys.length);
@@ -104,7 +128,18 @@
     els.countTiktok.textContent = String(values.filter((v) => v.platform === "tiktok_shop").length);
     els.countLazada.textContent = String(values.filter((v) => v.platform === "lazada").length);
     els.syncNowBtn.disabled = !state.token || keys.length === 0;
-    els.syncNowBtn.textContent = pending > 0 ? "Đẩy vào ERP" : "Đồng bộ lại";
+    els.syncNowBtn.textContent = pending > 0 ? `Đẩy ERP (${pending})` : "Đồng bộ lại";
+    els.exportJsonBtn.disabled = keys.length === 0;
+    els.clearBtn.disabled = keys.length === 0;
+    els.reloadSkusBtn.disabled = !state.token;
+    const pdpTabCount = Object.keys(state.capturedPdpTabs || {}).length;
+    if (els.closePdpTabsBtn) {
+      els.closePdpTabsBtn.disabled = pdpTabCount === 0;
+      els.closePdpTabsBtn.textContent = `Đóng tab SP xong (${pdpTabCount})`;
+    }
+    if (els.smoothScrollBtn) {
+      els.smoothScrollBtn.textContent = tabIsScrolling ? "Dừng cuộn" : "Cuộn trang này";
+    }
 
     const sum = state.lastSyncSummary;
     if (sum && (sum.error || sum.syncedCount > 0)) {
@@ -187,15 +222,25 @@
     }
 
     const visitedMap = state.visitedSkus || {};
+    const selectedPlat = els.nextPlatformSelect ? els.nextPlatformSelect.value : "shopee";
+    const isRunnerBusy = Boolean(state.autoRunner && state.autoRunner.running);
     els.skuList.innerHTML = list
       .map((sku) => {
         const visited = new Set(visitedMap[sku.skuCode] || []);
         const kw = H.buildSmartKeyword(sku);
+        const unmarkBtnHtml = visited.has(selectedPlat)
+          ? `<button class="mini-btn mini-unmark" data-unmark-one="${escapeHtml(sku.skuCode)}" title="Bỏ dấu ✓ của riêng ${escapeHtml(sku.skuCode)} trên ${escapeHtml(selectedPlat.toUpperCase())}">↺</button>`
+          : "";
         return `
           <div class="item-card" data-sku="${escapeHtml(sku.skuCode)}">
             <div class="item-head">
               <span class="sku-code">${escapeHtml(sku.skuCode)}</span>
-              <span>${escapeHtml(sku.categoryName || "")}</span>
+              <div class="sku-head-right">
+                <span class="sku-cat" title="${escapeHtml(sku.categoryName || "")}">${escapeHtml(sku.categoryName || "")}</span>
+                ${unmarkBtnHtml}
+                <button class="mini-btn mini-run-one" data-run-one="${escapeHtml(sku.skuCode)}" ${isRunnerBusy ? "disabled" : ""} title="Chỉ tự chạy riêng 1 SKU này trên ${escapeHtml(selectedPlat.toUpperCase())}">▶ 1 SKU</button>
+                <button class="mini-btn mini-run" data-run-from="${escapeHtml(sku.skuCode)}" ${isRunnerBusy ? "disabled" : ""} title="Chạy loạt SKU từ mã này trở xuống (giữ nguyên tick các mã khác)">▶ Từ đây</button>
+              </div>
             </div>
             <div class="item-title">${escapeHtml(sku.name)}</div>
             <div class="item-meta">
@@ -225,6 +270,71 @@
         const plat = btn.getAttribute("data-plat");
         const sku = (state.erpSkus || []).find((s) => s.skuCode === skuCode);
         if (sku && plat) await openSkuSearch(sku, plat);
+      });
+    });
+
+    els.skuList.querySelectorAll("[data-run-one]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!currentState) return;
+        const oneCode = btn.getAttribute("data-run-one");
+        const plat = els.nextPlatformSelect ? els.nextPlatformSelect.value : "shopee";
+        if (!oneCode) return;
+        dismissedRunnerAt = null;
+        btn.disabled = true;
+        try {
+          const res = await sendBg({
+            type: "START_AUTO_SKU_BATCH",
+            platform: plat,
+            skuCodes: [oneCode],
+            autoConfig: collectAutoConfigPatch(),
+          });
+          renderAll(res.state);
+        } catch (err) {
+          showBannerMessage(err.message || "Không thể chạy SKU này.", true);
+          if (currentState) renderAll(currentState);
+        }
+      });
+    });
+
+    els.skuList.querySelectorAll("[data-run-from]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!currentState) return;
+        const fromCode = btn.getAttribute("data-run-from");
+        const plat = els.nextPlatformSelect ? els.nextPlatformSelect.value : "shopee";
+        const filtered = getFilteredSkus(currentState);
+        const startIdx = filtered.findIndex((s) => s.skuCode === fromCode);
+        if (startIdx < 0) return;
+        const countLimit = Number(els.batchSkuCountSelect ? els.batchSkuCountSelect.value : 5);
+        const picked =
+          countLimit > 0 ? filtered.slice(startIdx, startIdx + countLimit) : filtered.slice(startIdx);
+        if (picked.length === 0) return;
+        const codes = picked.map((s) => s.skuCode);
+        dismissedRunnerAt = null;
+        btn.disabled = true;
+        try {
+          const res = await sendBg({
+            type: "START_AUTO_SKU_BATCH",
+            platform: plat,
+            skuCodes: codes,
+            autoConfig: collectAutoConfigPatch(),
+          });
+          renderAll(res.state);
+        } catch (err) {
+          showBannerMessage(err.message || "Không thể chạy từ SKU này.", true);
+          if (currentState) renderAll(currentState);
+        }
+      });
+    });
+
+    els.skuList.querySelectorAll("[data-unmark-one]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!currentState) return;
+        const oneCode = btn.getAttribute("data-unmark-one");
+        const plat = els.nextPlatformSelect ? els.nextPlatformSelect.value : "shopee";
+        if (!oneCode) return;
+        const res = await sendBg({ type: "UNMARK_VISITED", skuCodes: [oneCode], platform: plat });
+        renderAll(res.state);
+        showBannerMessage(`Đã bỏ dấu ✓ của ${oneCode}.`, false);
       });
     });
   }
@@ -319,9 +429,105 @@
       .join("");
   }
 
+  function syncAutoConfigUI(state) {
+    const cfg = state.autoConfig || {};
+    const setIfIdle = (el, val) => {
+      if (el && document.activeElement !== el) el.value = String(val);
+    };
+    setIfIdle(els.cfgMaxPages, cfg.maxPages ?? 2);
+    setIfIdle(els.cfgDelaySec, cfg.delaySec ?? 3.5);
+    setIfIdle(els.cfgPdpMode, cfg.pdpMode || "smart");
+    setIfIdle(els.cfgConcurrency, cfg.concurrency ?? 2);
+    setIfIdle(els.cfgTabStaggerSec, cfg.tabStaggerSec ?? 1.5);
+    setIfIdle(els.cfgMaxPdpPerPage, cfg.maxPdpPerPage ?? 20);
+    setIfIdle(els.batchSkuCountSelect, cfg.batchSkuCount ?? 5);
+    if (els.cfgOpenPdp && document.activeElement !== els.cfgOpenPdp) {
+      els.cfgOpenPdp.checked = cfg.openPdp !== false;
+    }
+    if (els.autoSettingsSummary) {
+      const pdpText =
+        cfg.openPdp === false
+          ? "không mở SP"
+          : cfg.pdpMode === "all"
+            ? "tất cả SP"
+            : "SP thông minh";
+      els.autoSettingsSummary.textContent =
+        `Cấu hình tự động (${cfg.maxPages ?? 2} trang · giãn tab ${cfg.tabStaggerSec ?? 1.5}s · ${pdpText})`;
+    }
+  }
+
+  function renderAutoRunner(state) {
+    const runner = state.autoRunner || {};
+    const isRunning = Boolean(runner.running);
+    const canResume =
+      !isRunning &&
+      Boolean(state.resumeContext && state.resumeContext.mode) &&
+      (runner.phase === "paused" || runner.phase === "paused_challenge");
+
+    if (els.startAutoTabBtn) els.startAutoTabBtn.disabled = isRunning;
+    if (els.startSkuBatchBtn) {
+      els.startSkuBatchBtn.disabled = isRunning || (state.erpSkus || []).length === 0;
+    }
+
+    if (!els.autoRunnerBar || !els.autoRunnerText) return;
+    const hasStatus = isRunning || (runner.phase && runner.phase !== "idle");
+    if (!hasStatus || (!isRunning && dismissedRunnerAt && runner.updatedAt === dismissedRunnerAt)) {
+      els.autoRunnerBar.classList.add("hidden");
+      return;
+    }
+
+    els.autoRunnerBar.classList.remove("hidden", "running", "done", "error", "stopped", "paused");
+    if (isRunning) {
+      els.autoRunnerBar.classList.add("running");
+      if (els.pauseAutoBtn) els.pauseAutoBtn.classList.remove("hidden");
+      if (els.resumeAutoBtn) els.resumeAutoBtn.classList.add("hidden");
+      els.stopAutoBtn.textContent = "Dừng";
+      els.stopAutoBtn.classList.remove("hidden");
+      els.dismissAutoBtn.classList.add("hidden");
+    } else if (canResume) {
+      if (els.pauseAutoBtn) els.pauseAutoBtn.classList.add("hidden");
+      if (els.resumeAutoBtn) els.resumeAutoBtn.classList.remove("hidden");
+      els.stopAutoBtn.textContent = "Hủy";
+      els.stopAutoBtn.classList.remove("hidden");
+      els.dismissAutoBtn.classList.add("hidden");
+      els.autoRunnerBar.classList.add(runner.phase === "paused_challenge" ? "error" : "paused");
+    } else {
+      if (els.pauseAutoBtn) els.pauseAutoBtn.classList.add("hidden");
+      if (els.resumeAutoBtn) els.resumeAutoBtn.classList.add("hidden");
+      els.stopAutoBtn.classList.add("hidden");
+      els.dismissAutoBtn.classList.remove("hidden");
+      if (runner.phase === "paused_challenge" || runner.phase === "error" || runner.error) {
+        els.autoRunnerBar.classList.add("error");
+      } else if (runner.phase === "stopped") {
+        els.autoRunnerBar.classList.add("stopped");
+      } else {
+        els.autoRunnerBar.classList.add("done");
+      }
+    }
+
+    const parts = [];
+    if (runner.skuTotal > 1) {
+      parts.push(`SKU ${runner.skuIndex}/${runner.skuTotal}`);
+    }
+    if (runner.currentPage > 0 && runner.maxPages > 0) {
+      parts.push(`Trang ${runner.currentPage}/${runner.maxPages}`);
+    }
+    if (runner.pdpTotal > 0) {
+      parts.push(`SP ${runner.pdpDone}/${runner.pdpTotal}`);
+    }
+    if (runner.tabsClosed > 0) {
+      parts.push(`Đóng ${runner.tabsClosed} tab`);
+    }
+    const header = parts.length > 0 ? `[${parts.join(" · ")}] ` : "";
+    const bodyText = runner.error || runner.message || "Đang xử lý tự động...";
+    els.autoRunnerText.textContent = `${header}${bodyText}`;
+  }
+
   function renderAll(state) {
     currentState = state;
     renderHeaderAndStats(state);
+    syncAutoConfigUI(state);
+    renderAutoRunner(state);
     populateCategories(state.erpSkus || []);
     renderSkuList(state);
     renderCapturedList(state);
@@ -329,8 +535,37 @@
 
   async function refresh() {
     const res = await sendBg({ type: "GET_STATE" });
-    renderAll(res.state);
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const tab = tabs && tabs[0];
+      if (tab && tab.id) {
+        chrome.tabs.sendMessage(tab.id, { type: "GET_SCROLL_STATUS" }, (stResp) => {
+          tabIsScrolling = Boolean(!chrome.runtime.lastError && stResp && stResp.scrolling);
+          renderAll(res.state);
+        });
+      } else {
+        renderAll(res.state);
+      }
+    });
   }
+
+  function scheduleLiveRefresh() {
+    window.clearTimeout(liveRefreshTimer);
+    liveRefreshTimer = window.setTimeout(() => {
+      refresh().catch(() => {});
+    }, 150);
+  }
+
+  function showBannerMessage(text, isError = false) {
+    els.syncBanner.classList.remove("hidden");
+    els.syncBanner.classList.toggle("error", Boolean(isError));
+    els.syncBanner.textContent = text;
+  }
+
+  chrome.storage.onChanged.addListener((_changes, area) => {
+    if (area === "local") {
+      scheduleLiveRefresh();
+    }
+  });
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -406,6 +641,11 @@
   els.skuSearchInput.addEventListener("input", () => {
     if (currentState) renderSkuList(currentState);
   });
+  if (els.nextPlatformSelect) {
+    els.nextPlatformSelect.addEventListener("change", () => {
+      if (currentState) renderSkuList(currentState);
+    });
+  }
 
   els.openNextSkuBtn.addEventListener("click", async () => {
     if (!currentState) return;
@@ -420,9 +660,25 @@
   els.scanNowBtn.addEventListener("click", () => {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       const tab = tabs && tabs[0];
-      if (!tab || !tab.id) return;
-      chrome.tabs.sendMessage(tab.id, { type: "SCAN_NOW" }, () => {
-        if (chrome.runtime.lastError) return;
+      if (!tab || !tab.id) {
+        showBannerMessage("Không tìm thấy tab đang mở.", true);
+        return;
+      }
+      chrome.tabs.sendMessage(tab.id, { type: "SCAN_NOW" }, (resp) => {
+        if (chrome.runtime.lastError) {
+          showBannerMessage(
+            "Tab hiện tại chưa sẵn sàng quét — mở Shopee/Lazada/TikTok Shop hoặc bấm F5 tải lại tab.",
+            true
+          );
+          return;
+        }
+        const cnt = resp && typeof resp.count === "number" ? resp.count : 0;
+        showBannerMessage(
+          cnt > 0
+            ? `Đã quét tab hiện tại (+${cnt} mục).`
+            : "Đã quét tab hiện tại (không có dữ liệu mới).",
+          false
+        );
         window.setTimeout(() => refresh().catch(() => {}), 350);
       });
     });
@@ -459,10 +715,213 @@
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
+  function resetClearConfirm() {
+    window.clearTimeout(clearConfirmTimer);
+    clearConfirmTimer = null;
+    delete els.clearBtn.dataset.confirming;
+    els.clearBtn.classList.remove("confirming");
+    els.clearBtn.textContent = "Xóa";
+  }
+
   els.clearBtn.addEventListener("click", async () => {
+    if (els.clearBtn.dataset.confirming !== "1") {
+      els.clearBtn.dataset.confirming = "1";
+      els.clearBtn.classList.add("confirming");
+      els.clearBtn.textContent = "Xác nhận?";
+      window.clearTimeout(clearConfirmTimer);
+      clearConfirmTimer = window.setTimeout(resetClearConfirm, 3000);
+      return;
+    }
+    resetClearConfirm();
     const res = await sendBg({ type: "CLEAR_CAPTURED" });
     renderAll(res.state);
   });
+
+  if (els.smoothScrollBtn) {
+    els.smoothScrollBtn.addEventListener("click", () => {
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        const tab = tabs && tabs[0];
+        if (!tab || !tab.id) {
+          showBannerMessage("Không tìm thấy tab đang mở.", true);
+          return;
+        }
+        const msgType = tabIsScrolling ? "SMOOTH_SCROLL_STOP" : "SMOOTH_SCROLL_START";
+        chrome.tabs.sendMessage(tab.id, { type: msgType }, (resp) => {
+          if (chrome.runtime.lastError) {
+            showBannerMessage(
+              "Chỉ cuộn tự động được trên tab Shopee/Lazada/TikTok Shop đang mở (hãy F5 nếu vừa nạp lại Extension).",
+              true
+            );
+            return;
+          }
+          tabIsScrolling = Boolean(resp && resp.scrolling);
+          els.smoothScrollBtn.textContent = tabIsScrolling ? "Dừng cuộn" : "Cuộn trang này";
+          showBannerMessage(
+            tabIsScrolling
+              ? "Đang cuộn mượt trang hiện tại — chạm chuột/phím là dừng ngay."
+              : "Đã dừng cuộn trang hiện tại.",
+            false
+          );
+        });
+      });
+    });
+  }
+
+  if (els.closePdpTabsBtn) {
+    els.closePdpTabsBtn.addEventListener("click", async () => {
+      els.closePdpTabsBtn.disabled = true;
+      try {
+        const res = await sendBg({ type: "CLOSE_CAPTURED_PDP_TABS" });
+        renderAll(res.state);
+        showBannerMessage(
+          res.closedCount > 0
+            ? `Đã đóng ${res.closedCount} tab sản phẩm đã bắt xong dữ liệu.`
+            : "Không có tab sản phẩm nền nào đang mở để đóng.",
+          false
+        );
+      } catch (err) {
+        showBannerMessage(err.message || "Lỗi đóng tab sản phẩm.", true);
+      }
+    });
+  }
+
+  function collectAutoConfigPatch() {
+    return {
+      maxPages: Number(els.cfgMaxPages ? els.cfgMaxPages.value : 2),
+      delaySec: Number(els.cfgDelaySec ? els.cfgDelaySec.value : 3.5),
+      tabStaggerSec: Number(els.cfgTabStaggerSec ? els.cfgTabStaggerSec.value : 1.5),
+      pdpMode: els.cfgPdpMode ? els.cfgPdpMode.value : "smart",
+      concurrency: Number(els.cfgConcurrency ? els.cfgConcurrency.value : 2),
+      maxPdpPerPage: Number(els.cfgMaxPdpPerPage ? els.cfgMaxPdpPerPage.value : 20),
+      openPdp: els.cfgOpenPdp ? els.cfgOpenPdp.checked : true,
+      batchSkuCount: Number(els.batchSkuCountSelect ? els.batchSkuCountSelect.value : 5),
+    };
+  }
+
+  [
+    els.cfgMaxPages,
+    els.cfgDelaySec,
+    els.cfgTabStaggerSec,
+    els.cfgPdpMode,
+    els.cfgConcurrency,
+    els.cfgMaxPdpPerPage,
+    els.cfgOpenPdp,
+    els.batchSkuCountSelect,
+  ].forEach((inputEl) => {
+    if (!inputEl) return;
+    inputEl.addEventListener("change", async () => {
+      try {
+        const res = await sendBg({
+          type: "SET_AUTO_CONFIG",
+          autoConfig: collectAutoConfigPatch(),
+        });
+        renderAll(res.state);
+      } catch (_) {}
+    });
+  });
+
+  if (els.startAutoTabBtn) {
+    els.startAutoTabBtn.addEventListener("click", async () => {
+      dismissedRunnerAt = null;
+      els.startAutoTabBtn.disabled = true;
+      try {
+        const res = await sendBg({
+          type: "START_AUTO_CURRENT_TAB",
+          autoConfig: collectAutoConfigPatch(),
+        });
+        renderAll(res.state);
+      } catch (err) {
+        showBannerMessage(err.message || "Không thể bắt đầu tự chạy tab này.", true);
+        if (currentState) renderAll(currentState);
+      }
+    });
+  }
+
+  if (els.startSkuBatchBtn) {
+    els.startSkuBatchBtn.addEventListener("click", async () => {
+      if (!currentState) return;
+      dismissedRunnerAt = null;
+      const plat = els.nextPlatformSelect ? els.nextPlatformSelect.value : "shopee";
+      const visitedMap = currentState.visitedSkus || {};
+      const filteredUnvisited = getFilteredSkus(currentState).filter(
+        (s) => !(visitedMap[s.skuCode] || []).includes(plat)
+      );
+      const countLimit = Number(els.batchSkuCountSelect ? els.batchSkuCountSelect.value : 5);
+      const picked =
+        countLimit > 0 ? filteredUnvisited.slice(0, countLimit) : filteredUnvisited;
+      if (picked.length === 0) {
+        showBannerMessage(
+          `Tất cả SKU trong bộ lọc hiện tại đã duyệt trên ${plat.toUpperCase()} rồi.`,
+          true
+        );
+        return;
+      }
+      els.startSkuBatchBtn.disabled = true;
+      try {
+        const res = await sendBg({
+          type: "START_AUTO_SKU_BATCH",
+          platform: plat,
+          skuCodes: picked.map((s) => s.skuCode),
+          autoConfig: collectAutoConfigPatch(),
+        });
+        renderAll(res.state);
+      } catch (err) {
+        showBannerMessage(err.message || "Không thể chạy loạt SKU tự động.", true);
+        if (currentState) renderAll(currentState);
+      }
+    });
+  }
+
+  if (els.pauseAutoBtn) {
+    els.pauseAutoBtn.addEventListener("click", async () => {
+      els.pauseAutoBtn.disabled = true;
+      try {
+        const res = await sendBg({ type: "PAUSE_AUTO_RUNNER" });
+        renderAll(res.state);
+      } catch (err) {
+        showBannerMessage(err.message || "Không thể tạm dừng.", true);
+      } finally {
+        els.pauseAutoBtn.disabled = false;
+      }
+    });
+  }
+
+  if (els.resumeAutoBtn) {
+    els.resumeAutoBtn.addEventListener("click", async () => {
+      dismissedRunnerAt = null;
+      els.resumeAutoBtn.disabled = true;
+      try {
+        const res = await sendBg({
+          type: "RESUME_AUTO_RUNNER",
+          autoConfig: collectAutoConfigPatch(),
+        });
+        renderAll(res.state);
+      } catch (err) {
+        showBannerMessage(err.message || "Không thể tiếp tục phiên tự chạy.", true);
+      } finally {
+        els.resumeAutoBtn.disabled = false;
+      }
+    });
+  }
+
+  if (els.stopAutoBtn) {
+    els.stopAutoBtn.addEventListener("click", async () => {
+      els.stopAutoBtn.disabled = true;
+      try {
+        const res = await sendBg({ type: "STOP_AUTO_RUNNER" });
+        renderAll(res.state);
+      } finally {
+        els.stopAutoBtn.disabled = false;
+      }
+    });
+  }
+
+  if (els.dismissAutoBtn) {
+    els.dismissAutoBtn.addEventListener("click", () => {
+      dismissedRunnerAt = (currentState && currentState.autoRunner && currentState.autoRunner.updatedAt) || "dismissed";
+      if (els.autoRunnerBar) els.autoRunnerBar.classList.add("hidden");
+    });
+  }
 
   refresh().catch(() => {});
 })();

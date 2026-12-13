@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { SupersetEmbed } from '@/components/bi/SupersetEmbed';
 import {
   Bar,
   BarChart,
@@ -96,21 +96,8 @@ export function BiAutomationPage() {
     <>
       <PageHeader
         title="BI · Hiệu suất tự động hoá"
-        description="Tỷ lệ thành công, retry và lỗi theo chế độ. Tách bạch SIMULATED và LIVE."
-        actions={
-          <>
-            <DemoBadge />
-            <a
-              href="http://localhost:8088"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-control)] border border-border bg-surface px-3 text-xs font-medium text-primary hover:bg-surface-subtle"
-            >
-              Mở Superset BI
-              <ExternalLink className="size-3.5" aria-hidden="true" />
-            </a>
-          </>
-        }
+        description="Tỷ lệ thành công, retry theo chế độ (tách bạch SIMULATED/LIVE) và dashboard Superset nhúng trực tiếp."
+        actions={<DemoBadge />}
       />
 
       <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -194,6 +181,7 @@ export function BiAutomationPage() {
             rowKey={(e) => e.id}
             caption="Execution thất bại"
             emptyMessage="Không có execution thất bại."
+            compact
           />
         </Card>
       </div>
@@ -201,6 +189,14 @@ export function BiAutomationPage() {
       <p className="mt-3 text-xs text-muted">
         Approval latency và rule impact cần dữ liệu thời gian thực từ DB — chưa hiển thị để tránh số liệu giả.
       </p>
+
+      <SupersetEmbed
+        className="mt-6"
+        slug="erp-pricing-strategy"
+        title="Apache Superset · 3. Hiệu quả chiến lược định giá"
+        subtitle="Biểu đồ tương tác trực tiếp từ PostgreSQL Star Schema (vw_bi_pricing_strategy_performance)"
+        height={760}
+      />
     </>
   );
 }

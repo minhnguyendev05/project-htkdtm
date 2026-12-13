@@ -15,6 +15,7 @@ import { CompetitorPricesPage } from '@/pages/CompetitorPricesPage';
 import { CompetitorCollectedPage } from '@/pages/CompetitorCollectedPage';
 import { PricingRunPage } from '@/pages/PricingRunPage';
 import { PricingJobsPage } from '@/pages/PricingJobsPage';
+import { AiLabPage } from '@/pages/AiLabPage';
 import { RecommendationsPage } from '@/pages/RecommendationsPage';
 import { RecommendationDetailPage } from '@/pages/RecommendationDetailPage';
 import { PricingRulesPage } from '@/pages/PricingRulesPage';
@@ -130,6 +131,14 @@ export function App() {
                 element={
                   <PermissionGate permission="pricing.read">
                     <PricingJobsPage />
+                  </PermissionGate>
+                }
+              />
+              <Route
+                path="/pricing/ai-lab"
+                element={
+                  <PermissionGate permission="pricing.read">
+                    <AiLabPage />
                   </PermissionGate>
                 }
               />

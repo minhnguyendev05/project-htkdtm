@@ -75,11 +75,11 @@ export function ChartSurface({
   table?: ReactNode;
 }) {
   return (
-    <>
+    <div className="relative">
       <div className="w-full" style={{ height }} role="img" aria-label={label}>
         {children}
       </div>
       {table}
-    </>
+    </div>
   );
 }

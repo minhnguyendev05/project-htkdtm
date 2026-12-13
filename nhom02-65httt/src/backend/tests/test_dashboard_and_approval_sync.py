@@ -128,6 +128,33 @@ def test_dashboard_summary_empty_and_populated(
                 is_outlier=True,
                 observed_at=now,
             ),
+            # Fake sale & NEEDS_REVIEW should also be ignored
+            CompetitorPrice(
+                product_id=p_low.id,
+                sku_code=p_low.sku_code,
+                product_name=p_low.name,
+                competitor_name="Shop Fake",
+                marketplace_code="SHOPEE",
+                source_type="API",
+                source_name="lichsugia",
+                listed_price=Decimal("900000.00"),
+                effective_price=Decimal("50000.00"),
+                fake_sale_warning=True,
+                observed_at=now,
+            ),
+            CompetitorPrice(
+                product_id=p_low.id,
+                sku_code=p_low.sku_code,
+                product_name=p_low.name,
+                competitor_name="Shop Unreviewed",
+                marketplace_code="SHOPEE",
+                source_type="API",
+                source_name="lichsugia",
+                listed_price=Decimal("50000.00"),
+                effective_price=Decimal("50000.00"),
+                match_status="NEEDS_REVIEW",
+                observed_at=now,
+            ),
         ]
     )
 

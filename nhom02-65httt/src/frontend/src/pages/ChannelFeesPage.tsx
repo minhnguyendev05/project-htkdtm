@@ -1,19 +1,71 @@
-import { ShieldAlert } from 'lucide-react';
+import { useState } from 'react';
+import { Pencil, ShieldAlert } from 'lucide-react';
+import { useAuth } from '@/auth/AuthContext';
 import {
   Button,
   Card,
   DemoBadge,
   ErrorState,
+  Field,
+  Input,
   LoadingState,
   PageHeader,
   StatusPill,
 } from '@/components/ui/primitives';
+import { Modal } from '@/components/ui/Modal';
 import { useAsync } from '@/hooks/useAsync';
-import { listChannelFees } from '@/mocks/api';
+import { listChannelFees, updateChannelFees } from '@/mocks/api';
 import { dateOnly, percent } from '@/lib/format';
+import type { ChannelFee } from '@/types/domain';
 
 export function ChannelFeesPage() {
+  const { has } = useAuth();
+  const canEdit = has('settings.write');
   const { data, loading, error, reload } = useAsync(() => listChannelFees(), []);
+
+  const [editing, setEditing] = useState<ChannelFee | null>(null);
+  const [platPct, setPlatPct] = useState('0');
+  const [payPct, setPayPct] = useState('0');
+  const [svcPct, setSvcPct] = useState('0');
+  const [sourceText, setSourceText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  function openEdit(fee: ChannelFee) {
+    setErr(null);
+    setPlatPct(String(Math.round((fee.components[0]?.value ?? 0) * 1000) / 10));
+    setPayPct(String(Math.round((fee.components[1]?.value ?? 0) * 1000) / 10));
+    setSvcPct(String(Math.round((fee.components[2]?.value ?? 0) * 1000) / 10));
+    setSourceText(fee.source);
+    setEditing(fee);
+  }
+
+  async function onSaveFees() {
+    if (!editing) return;
+    const p1 = Number(platPct) / 100;
+    const p2 = Number(payPct) / 100;
+    const p3 = Number(svcPct) / 100;
+    if (p1 < 0 || p2 < 0 || p3 < 0 || p1 + p2 + p3 >= 1) {
+      setErr('Tỷ lệ phí từng phần phải >= 0% và tổng nhỏ hơn 100%.');
+      return;
+    }
+    setSaving(true);
+    setErr(null);
+    try {
+      await updateChannelFees(editing.channelId, {
+        platformFeeRate: p1,
+        paymentFeeRate: p2,
+        serviceFeeRate: p3,
+        source: sourceText.trim() || undefined,
+      });
+      setEditing(null);
+      reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Không cập nhật được cấu hình phí.');
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <>
@@ -110,20 +162,53 @@ export function ChannelFeesPage() {
                   <p className="text-xs text-muted">
                     Chỉ Admin cập nhật được cấu hình phí · thay đổi được ghi audit log.
                   </p>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled
-                    title="Chưa khả dụng trong bản demo"
-                  >
-                    Chỉnh sửa phí
-                  </Button>
+                  {canEdit ? (
+                    <Button variant="secondary" size="sm" onClick={() => openEdit(fee)}>
+                      <Pencil className="size-3.5" aria-hidden="true" />
+                      Chỉnh sửa phí
+                    </Button>
+                  ) : null}
                 </div>
               </Card>
             );
           })}
         </div>
       )}
+
+      <Modal
+        open={editing !== null}
+        title={`Cập nhật phí · ${editing?.channelName ?? ''}`}
+        description="Thay đổi tỷ lệ phí nền tảng, thanh toán và dịch vụ sẽ áp dụng cho các lần tính giá sàn Pmin tiếp theo."
+        onClose={() => setEditing(null)}
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setEditing(null)}>
+              Huỷ
+            </Button>
+            <Button variant="primary" size="sm" onClick={onSaveFees} disabled={saving}>
+              {saving ? 'Đang lưu…' : 'Lưu biểu phí'}
+            </Button>
+          </>
+        }
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Field label="Phí nền tảng (%)" htmlFor="fee-plat">
+            <Input id="fee-plat" type="number" min={0} max={50} step={0.1} value={platPct} onChange={(e) => setPlatPct(e.target.value)} />
+          </Field>
+          <Field label="Phí thanh toán (%)" htmlFor="fee-pay">
+            <Input id="fee-pay" type="number" min={0} max={50} step={0.1} value={payPct} onChange={(e) => setPayPct(e.target.value)} />
+          </Field>
+          <Field label="Phí dịch vụ (%)" htmlFor="fee-svc">
+            <Input id="fee-svc" type="number" min={0} max={50} step={0.1} value={svcPct} onChange={(e) => setSvcPct(e.target.value)} />
+          </Field>
+          <div className="sm:col-span-3">
+            <Field label="Nguồn biểu phí" htmlFor="fee-source">
+              <Input id="fee-source" value={sourceText} onChange={(e) => setSourceText(e.target.value)} />
+            </Field>
+          </div>
+          {err ? <p className="sm:col-span-3 text-xs text-danger" role="alert">{err}</p> : null}
+        </div>
+      </Modal>
     </>
   );
 }

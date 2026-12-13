@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import gzip
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
 from app.core.rbac import Role
 from app.models.erp import Category, Product
-from app.scripts.merge_extension_capture import merge_capture_file
+from app.models.market import CompetitorPrice, CompetitorPriceHistory
+from app.scripts.merge_extension_capture import (
+    export_db_extension_to_snapshot,
+    merge_capture_file,
+    sync_snapshot_into_db,
+)
 from fastapi.testclient import TestClient
 
 
@@ -36,6 +41,7 @@ def test_merge_extension_capture_deduplicates_and_unions_history(tmp_path: Path)
                 "effective_price": 349000,
                 "sold_count": 1200,
                 "rating": 4.9,
+                "shop_rating": 4.9,
                 "observed_at": "2026-11-28T10:00:00+00:00",
                 "sku_code": "LOGI-M331",
                 "match_status": "AUTO_MATCHED",
@@ -73,6 +79,7 @@ def test_merge_extension_capture_deduplicates_and_unions_history(tmp_path: Path)
                         "priceVnd": 339000,
                         "sold": 1200,
                         "ratingStar": 4.9,
+                        "shopRating": 4.95,
                         "shopName": "Logitech Flagship",
                         "url": "https://shopee.vn/product/111222/22999111",
                         "capturedAtUtc": "2026-11-29T11:32:00+00:00",
@@ -84,6 +91,7 @@ def test_merge_extension_capture_deduplicates_and_unions_history(tmp_path: Path)
                         "priceVnd": 225000,
                         "originalPriceVnd": 299000,
                         "sold": 840,
+                        "ratingStar": 0,
                         "shopName": "Anker Official TikTok",
                         "url": "https://shop.tiktok.com/view/product/17309988776655",
                         "capturedAtUtc": "2026-11-29T11:35:00+00:00",
@@ -115,9 +123,12 @@ def test_merge_extension_capture_deduplicates_and_unions_history(tmp_path: Path)
     # Shopee item preserved old history point + added new date + preserved sold_count
     assert len(by_id["22999111"]["history"]) == 2
     assert by_id["22999111"]["sold_count"] == 1200
+    assert by_id["22999111"]["shop_rating"] == 4.9
+    assert by_id["22999111_v901"]["shop_rating"] == 4.95
     assert by_id["22999111"]["sku_code"] == "LOGI-M331"
     assert by_id["22999111"]["source_type"] == "PUBLIC_PAGE"
     assert by_id["17309988776655"]["sku_code"] == "ANKER-312-20W"
+    assert by_id["17309988776655"]["rating"] is None
 
 
 def test_crawler_ingest_cdp_accepts_extension_batch_payload(
@@ -213,3 +224,147 @@ def test_crawler_ingest_cdp_accepts_extension_batch_payload(
     assert search_resp.status_code == 200
     assert search_resp.json()["meta"]["total"] == 1
     assert search_resp.json()["data"][0]["externalItemId"] == "17309988776655"
+
+
+def test_export_db_extension_to_snapshot_packs_shop_rating_and_history(
+    db_session,
+    tmp_path: Path,
+) -> None:
+    cat = Category(code="KEYBOARD", name="Bàn phím")
+    db_session.add(cat)
+    db_session.flush()
+    prod = Product(
+        sku_code="AKKO-3087",
+        name="Bàn phím cơ Akko 3087 RF",
+        brand="Akko",
+        model_code="3087",
+        category_id=cat.id,
+        current_price=Decimal("1290000.00"),
+        status="ACTIVE",
+    )
+    db_session.add(prod)
+    db_session.flush()
+
+    cp = CompetitorPrice(
+        product_id=prod.id,
+        sku_code=prod.sku_code,
+        product_name=prod.name,
+        competitor_name="AKKO STORE",
+        marketplace_code="SHOPEE",
+        source_type="PUBLIC_PAGE",
+        source_name="cdp",
+        source_url="https://shopee.vn/product/1622627191/27341131637",
+        external_item_id="27341131637",
+        raw_title="Bàn phím cơ AKKO 3087 RF Dragon Ball Z – Goku",
+        listed_price=Decimal("1690000.00"),
+        effective_price=Decimal("1350000.00"),
+        sold_count=5,
+        rating=None,
+        shop_rating=Decimal("4.92"),
+        confidence=Decimal("0.94"),
+        match_status="AUTO_MATCHED",
+        observed_at=datetime.now(UTC),
+    )
+    db_session.add(cp)
+    db_session.flush()
+    db_session.add(
+        CompetitorPriceHistory(
+            competitor_price_id=cp.id,
+            recorded_date=date(2026, 11, 29),
+            price=Decimal("1350000.00"),
+        )
+    )
+    db_session.commit()
+
+    snap_path = tmp_path / "packed_snapshot.json.gz"
+    bundle, exported_count, stats = export_db_extension_to_snapshot(
+        snapshot_path=snap_path,
+        db_session=db_session,
+    )
+    assert exported_count == 1
+    assert stats["added"] == 1
+    assert snap_path.exists()
+    row = bundle["items"][0]
+    assert row["sku_code"] == "AKKO-3087"
+    assert row["shop_rating"] == 4.92
+    assert row["rating"] is None
+    assert row["sold_count"] == 5
+    assert row["history"] == [{"date": "2026-11-29", "price": 1350000}]
+
+
+def test_export_chrome_cdp_capture_and_sync_snapshot_into_db(
+    db_session,
+    tmp_path: Path,
+) -> None:
+    cat = Category(code="MOUSE", name="Chuột máy tính")
+    db_session.add(cat)
+    db_session.flush()
+    prod = Product(
+        sku_code="ASUS-IMPACT3",
+        name="Chuột gaming Asus ROG Strix Impact III WL",
+        brand="Asus",
+        model_code="IMPACT3",
+        category_id=cat.id,
+        current_price=Decimal("850000.00"),
+        status="ACTIVE",
+    )
+    db_session.add(prod)
+    db_session.flush()
+
+    unmatched_cdp = CompetitorPrice(
+        product_id=None,
+        sku_code=None,
+        product_name="Chuột Game không dây Asus Rog Strix Impact III wireless",
+        competitor_name="Shopee Gear",
+        marketplace_code="SHOPEE",
+        source_type="API",
+        source_name="Chrome CDP capture",
+        source_url="https://shopee.vn/product/123/44068144899",
+        external_item_id="44068144899",
+        raw_title="Chuột Game không dây Asus Rog Strix Impact III wireless (Trắng)",
+        listed_price=Decimal("1500000.00"),
+        effective_price=Decimal("1350000.00"),
+        confidence=Decimal("0.40"),
+        match_status="REJECTED",
+        observed_at=datetime.now(UTC),
+    )
+    db_session.add(unmatched_cdp)
+    db_session.commit()
+
+    snap_path = tmp_path / "full_snapshot.json.gz"
+    bundle, exported_count, _ = export_db_extension_to_snapshot(
+        snapshot_path=snap_path,
+        db_session=db_session,
+    )
+    assert exported_count == 1
+    assert bundle["matched_sku_count"] == 1
+    assert bundle["items"][0]["sku_code"] == "ASUS-IMPACT3"
+
+    # Inject a new multi-platform WEBSITE listing into snapshot and sync back to DB
+    bundle["items"].append(
+        {
+            "marketplace_code": "WEBSITE",
+            "external_item_id": "mz-impact3",
+            "raw_title": "Chuột Asus ROG Strix Impact III Wireless MemoryZone",
+            "competitor_name": "MemoryZone",
+            "source_type": "API",
+            "source_name": "memoryzone_vn",
+            "source_url": "https://memoryzone.com.vn/products/asus-impact-3",
+            "listed_price": 1390000,
+            "effective_price": 850000,
+            "sku_code": "ASUS-IMPACT3",
+            "match_status": "AUTO_MATCHED",
+            "confidence": 0.95,
+            "observed_at": datetime.now(UTC).isoformat(),
+            "history": [{"date": "2026-12-10", "price": 850000}],
+        }
+    )
+    with gzip.open(snap_path, "wb", compresslevel=9) as fh:
+        fh.write(json.dumps(bundle).encode("utf-8"))
+
+    sync_stats = sync_snapshot_into_db(snapshot_path=snap_path, db_session=db_session)
+    assert sync_stats["inserted"] == 1
+    assert sync_stats["updated"] == 1
+    db_session.refresh(unmatched_cdp)
+    assert unmatched_cdp.sku_code == "ASUS-IMPACT3"
+    assert unmatched_cdp.match_status == "AUTO_MATCHED"

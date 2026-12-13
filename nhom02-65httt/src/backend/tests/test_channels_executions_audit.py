@@ -179,6 +179,45 @@ def test_channels_fees_and_connection_test(
     assert missing_test.status_code == 404
 
 
+def test_update_channel_fees_rbac_and_audit(
+    client: TestClient,
+    db_session: Session,
+    make_user,
+    auth_headers,
+) -> None:
+    seed_default_channels(db_session)
+    shopee = db_session.query(SalesChannel).filter_by(code="SHOPEE").one()
+    website = db_session.query(SalesChannel).filter_by(code="WEBSITE").one()
+    viewer = make_user("fee-viewer@erp.demo", role=Role.VIEWER)
+    admin = make_user("fee-admin@erp.demo", role=Role.ADMIN)
+
+    fees_resp = client.get("/api/v1/channel-fees", headers=auth_headers(viewer))
+    assert fees_resp.status_code == 200
+    website_fee = next(f for f in fees_resp.json()["data"] if f["channelId"] == str(website.id))
+    assert all(c["verified"] is True for c in website_fee["components"])
+
+    forbidden = client.patch(
+        f"/api/v1/channels/{shopee.id}/fees",
+        headers=auth_headers(viewer),
+        json={"platformFeeRate": "0.08", "paymentFeeRate": "0.03", "serviceFeeRate": "0.02"},
+    )
+    assert forbidden.status_code == 403
+
+    updated = client.patch(
+        f"/api/v1/channels/{shopee.id}/fees",
+        headers=auth_headers(admin),
+        json={
+            "platformFeeRate": "0.0800",
+            "paymentFeeRate": "0.0300",
+            "serviceFeeRate": "0.0000",
+            "source": "Biểu phí Shopee Q4",
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["data"]["totalRate"] == "0.1100"
+    assert all(comp["verified"] is True for comp in updated.json()["data"]["components"])
+
+
 def test_execution_sync_idempotency_retry_and_cancel(
     client: TestClient,
     db_session: Session,

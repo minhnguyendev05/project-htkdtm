@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Pencil } from 'lucide-react';
+import { useAuth } from '@/auth/AuthContext';
 import {
   Button,
   Card,
@@ -9,16 +10,20 @@ import {
   DemoBadge,
   EmptyState,
   ErrorState,
+  Field,
+  Input,
   LoadingState,
   PageHeader,
+  Select,
   StatusPill,
 } from '@/components/ui/primitives';
+import { Modal } from '@/components/ui/Modal';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { useAsync } from '@/hooks/useAsync';
-import { getProductDetail } from '@/mocks/api';
+import { getProductDetail, listCategories, listSuppliers, updateProduct } from '@/mocks/api';
 import { dateTime, money, percent, quantity } from '@/lib/format';
 import { mappingSyncStatus, recommendationStatus } from '@/lib/status';
-import type { ChannelListing, Recommendation } from '@/types/domain';
+import type { ChannelListing, ProductStatus, Recommendation } from '@/types/domain';
 
 type Tab = 'overview' | 'cost' | 'stock' | 'pricing' | 'listings';
 
@@ -41,8 +46,26 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
 
 export function ProductDetailPage() {
   const { id = '' } = useParams();
-  const { data, loading, error, reload } = useAsync(() => getProductDetail(id), [id]);
+  const { has } = useAuth();
+  const canWrite = has('product.write');
+  const { data, loading, error, reload } = useAsync(
+    () =>
+      Promise.all([getProductDetail(id), listCategories(), listSuppliers()]).then(
+        ([detail, categories, suppliers]) => (detail ? { ...detail, categories, suppliers } : null),
+      ),
+    [id],
+  );
   const [tab, setTab] = useState<Tab>('overview');
+  const [editOpen, setEditOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [editErr, setEditErr] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editBrand, setEditBrand] = useState('');
+  const [editModel, setEditModel] = useState('');
+  const [editCatId, setEditCatId] = useState('');
+  const [editSupId, setEditSupId] = useState('');
+  const [editPrice, setEditPrice] = useState('');
+  const [editStatus, setEditStatus] = useState<ProductStatus>('ACTIVE');
 
   if (loading) return <LoadingState label="Đang tải sản phẩm…" />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
@@ -155,6 +178,44 @@ export function ProductDetailPage() {
     },
   ];
 
+  function openEdit() {
+    setEditErr(null);
+    setEditName(product.name);
+    setEditBrand(product.brand ?? '');
+    setEditModel(product.modelCode ?? '');
+    setEditCatId(product.categoryId);
+    setEditSupId(product.supplierId ?? '');
+    setEditPrice(String(product.currentPrice));
+    setEditStatus(product.status);
+    setEditOpen(true);
+  }
+
+  async function onSaveEdit() {
+    if (!editName.trim() || !(Number(editPrice) > 0)) {
+      setEditErr('Tên sản phẩm và giá bán hợp lệ là bắt buộc.');
+      return;
+    }
+    setSaving(true);
+    setEditErr(null);
+    try {
+      await updateProduct(product.id, {
+        name: editName.trim(),
+        brand: editBrand.trim() || null,
+        modelCode: editModel.trim() || null,
+        categoryId: editCatId,
+        primarySupplierId: editSupId || null,
+        currentPrice: Number(editPrice),
+        status: editStatus,
+      });
+      setEditOpen(false);
+      reload();
+    } catch (err) {
+      setEditErr(err instanceof Error ? err.message : 'Không cập nhật được sản phẩm.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <>
       <Link
@@ -176,14 +237,12 @@ export function ProductDetailPage() {
             ) : (
               <StatusPill tone="neutral">Lưu trữ</StatusPill>
             )}
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled
-              title="Chưa khả dụng trong bản demo"
-            >
-              Sửa sản phẩm
-            </Button>
+            {canWrite ? (
+              <Button variant="secondary" size="sm" onClick={openEdit}>
+                <Pencil className="size-3.5" aria-hidden="true" />
+                Sửa sản phẩm
+              </Button>
+            ) : null}
           </>
         }
       />
@@ -401,6 +460,64 @@ export function ProductDetailPage() {
           />
         </Card>
       ) : null}
+
+      <Modal
+        open={editOpen}
+        title={`Chỉnh sửa ${product.skuCode}`}
+        description="Cập nhật thông tin SKU, giá niêm yết hoặc trạng thái kinh doanh."
+        onClose={() => setEditOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setEditOpen(false)}>
+              Huỷ
+            </Button>
+            <Button variant="primary" size="sm" onClick={onSaveEdit} disabled={saving}>
+              {saving ? 'Đang lưu…' : 'Lưu thay đổi'}
+            </Button>
+          </>
+        }
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <Field label="Tên sản phẩm *" htmlFor="edit-prod-name">
+              <Input id="edit-prod-name" value={editName} onChange={(e) => setEditName(e.target.value)} />
+            </Field>
+          </div>
+          <Field label="Thương hiệu" htmlFor="edit-prod-brand">
+            <Input id="edit-prod-brand" value={editBrand} onChange={(e) => setEditBrand(e.target.value)} />
+          </Field>
+          <Field label="Mã model" htmlFor="edit-prod-model">
+            <Input id="edit-prod-model" value={editModel} onChange={(e) => setEditModel(e.target.value)} />
+          </Field>
+          <Field label="Danh mục" htmlFor="edit-prod-cat">
+            <Select id="edit-prod-cat" value={editCatId} onChange={(e) => setEditCatId(e.target.value)}>
+              {data.categories.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Nhà cung cấp" htmlFor="edit-prod-sup">
+            <Select id="edit-prod-sup" value={editSupId} onChange={(e) => setEditSupId(e.target.value)}>
+              <option value="">— Chưa gắn —</option>
+              {data.suppliers.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Giá bán hiện tại (₫)" htmlFor="edit-prod-price">
+            <Input id="edit-prod-price" type="number" min={1000} value={editPrice} onChange={(e) => setEditPrice(e.target.value)} />
+          </Field>
+          <Field label="Trạng thái" htmlFor="edit-prod-status">
+            <Select id="edit-prod-status" value={editStatus} onChange={(e) => setEditStatus(e.target.value as ProductStatus)}>
+              <option value="ACTIVE">Đang bán</option>
+              <option value="ARCHIVED">Lưu trữ</option>
+            </Select>
+          </Field>
+          {editErr ? (
+            <p className="sm:col-span-2 text-xs text-danger" role="alert">{editErr}</p>
+          ) : null}
+        </div>
+      </Modal>
     </>
   );
 }

@@ -1,20 +1,40 @@
-import { ExternalLink, Star } from 'lucide-react';
+import { useState } from 'react';
+import { ExternalLink, Search, Star } from 'lucide-react';
 import {
   Card,
   DemoBadge,
   ErrorState,
+  Input,
   LoadingState,
   PageHeader,
+  Select,
   StatusPill,
 } from '@/components/ui/primitives';
-import { DataTable, type Column } from '@/components/ui/DataTable';
+import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
 import { useAsync } from '@/hooks/useAsync';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { listCompetitors } from '@/mocks/api';
 import { quantity } from '@/lib/format';
 import type { Competitor } from '@/types/domain';
 
 export function CompetitorsPage() {
-  const { data, loading, error, reload } = useAsync(() => listCompetitors(), []);
+  const [term, setTerm] = useState('');
+  const [marketplace, setMarketplace] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'' | 'TRACKING' | 'PAUSED'>('');
+  const [page, setPage] = useState(1);
+  const q = useDebouncedValue(term);
+
+  const { data, loading, error, reload } = useAsync(
+    () =>
+      listCompetitors({
+        q,
+        marketplace: marketplace || undefined,
+        status: statusFilter || undefined,
+        page,
+        pageSize: 15,
+      }),
+    [q, marketplace, statusFilter, page],
+  );
 
   const columns: Column<Competitor>[] = [
     {
@@ -96,18 +116,73 @@ export function CompetitorsPage() {
         actions={<DemoBadge />}
       />
       <Card>
-        {loading ? (
+        <div className="flex flex-col gap-3 border-b border-border p-4 lg:flex-row lg:items-center">
+          <div className="relative flex-1">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted"
+              aria-hidden="true"
+            />
+            <Input
+              value={term}
+              onChange={(e) => {
+                setTerm(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Tìm tên shop / nhà bán lẻ…"
+              aria-label="Tìm đối thủ"
+              className="pl-8"
+            />
+          </div>
+          <Select
+            value={marketplace}
+            onChange={(e) => {
+              setMarketplace(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Lọc theo sàn"
+            className="lg:w-44"
+          >
+            <option value="">Tất cả sàn</option>
+            <option value="SHOPEE">Shopee</option>
+            <option value="WEBSITE">Website bán lẻ</option>
+            <option value="TIKI">Tiki</option>
+            <option value="LAZADA">Lazada</option>
+          </Select>
+          <Select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as '' | 'TRACKING' | 'PAUSED');
+              setPage(1);
+            }}
+            aria-label="Lọc theo trạng thái khớp"
+            className="lg:w-48"
+          >
+            <option value="">Mọi trạng thái</option>
+            <option value="TRACKING">Đang theo dõi (có khớp SKU)</option>
+            <option value="PAUSED">Chưa khớp SKU</option>
+          </Select>
+        </div>
+
+        {loading && !data ? (
           <LoadingState />
         ) : error || !data ? (
           <ErrorState message={error ?? 'Không tải được đối thủ.'} onRetry={reload} />
         ) : (
-          <DataTable
-            columns={columns}
-            rows={data}
-            rowKey={(c) => c.id}
-            caption="Danh sách đối thủ"
-            emptyMessage="Chưa theo dõi đối thủ nào."
-          />
+          <>
+            <DataTable
+              columns={columns}
+              rows={data.data}
+              rowKey={(c) => c.id}
+              caption="Danh sách đối thủ"
+              emptyMessage="Chưa theo dõi đối thủ nào."
+            />
+            <Pagination
+              page={data.meta.page}
+              totalPages={data.meta.totalPages}
+              total={data.meta.total}
+              onPage={setPage}
+            />
+          </>
         )}
       </Card>
     </>

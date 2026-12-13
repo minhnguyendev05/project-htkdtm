@@ -212,9 +212,16 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
       <div className="flex items-center gap-2">
         <GlobalSearch />
 
-        <StatusPill tone="warning" className="hidden sm:inline-flex">
-          <span className="size-1.5 rounded-full bg-warning" aria-hidden="true" />
-          SIMULATED
+        <StatusPill
+          tone="success"
+          className="hidden sm:inline-flex"
+        >
+          <span
+            className="size-1.5 rounded-full bg-success"
+            aria-hidden="true"
+            title="Kết nối dữ liệu thực PostgreSQL & FastAPI (đồng bộ sàn chạy an toàn ở chế độ mô phỏng)"
+          />
+          LIVE API
         </StatusPill>
 
         <NotificationMenu />

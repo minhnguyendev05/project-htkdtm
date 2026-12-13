@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { SupersetEmbed } from '@/components/bi/SupersetEmbed';
 import {
   Bar,
   BarChart,
@@ -96,21 +96,8 @@ export function BiCompetitorsPage() {
     <>
       <PageHeader
         title="BI · Đối thủ & Nguồn hàng"
-        description="Khoảng cách giá (dựa trên giá hiệu lực sau lọc outlier) và quan sát cũ cần làm mới."
-        actions={
-          <>
-            <DemoBadge />
-            <a
-              href="http://localhost:8088"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-control)] border border-border bg-surface px-3 text-xs font-medium text-primary hover:bg-surface-subtle"
-            >
-              Mở Superset BI
-              <ExternalLink className="size-3.5" aria-hidden="true" />
-            </a>
-          </>
-        }
+        description="Khoảng cách giá hiệu lực (sau lọc outlier), quan sát cũ và dashboard Superset đối thủ nhúng trực tiếp."
+        actions={<DemoBadge />}
       />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -163,6 +150,7 @@ export function BiCompetitorsPage() {
             rowKey={(o) => o.id}
             caption="Quan sát giá cũ"
             emptyMessage="Tất cả quan sát đều còn mới."
+            compact
           />
         </Card>
       </div>
@@ -171,6 +159,14 @@ export function BiCompetitorsPage() {
         Không dùng giá stale/outlier làm tín hiệu chính (BR-005). Giá gốc và giá hiệu lực được tách
         riêng. Nguồn: PostgreSQL đa sàn &amp; Chrome Extension.
       </p>
+
+      <SupersetEmbed
+        className="mt-6"
+        slug="erp-competitors"
+        title="Apache Superset · 2. Giá đối thủ & Lịch sử giá"
+        subtitle="Biểu đồ tương tác trực tiếp từ PostgreSQL Star Schema (vw_bi_competitor_price_history)"
+        height={760}
+      />
     </>
   );
 }

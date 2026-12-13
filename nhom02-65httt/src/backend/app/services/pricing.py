@@ -121,7 +121,8 @@ def _collect_competitor_signal(
             CompetitorPrice.product_id == product.id,
             CompetitorPrice.marketplace_code == channel.code,
             CompetitorPrice.is_outlier.is_(False),
-            CompetitorPrice.match_status != "REJECTED",
+            CompetitorPrice.fake_sale_warning.is_(False),
+            CompetitorPrice.match_status.in_(("AUTO_MATCHED", "MANUALLY_MATCHED")),
         )
         .order_by(CompetitorPrice.observed_at.desc())
     ).all()

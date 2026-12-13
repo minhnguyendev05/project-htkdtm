@@ -13,8 +13,9 @@ from app.models.market import ChannelProduct, CompetitorPrice, SalesChannel, Sal
 from app.models.pricing import PriceRecommendation
 from app.services.channels import seed_default_channels
 from fastapi.testclient import TestClient
-from ml.preprocessing import clean_price_history, compute_pmin
 from sqlalchemy.orm import Session
+
+from ml.preprocessing import clean_price_history, compute_pmin
 
 
 def _seed_catalog(db_session: Session) -> tuple[SalesChannel, Category, Product, ChannelProduct]:
@@ -484,3 +485,59 @@ def test_ml_preprocessing_helpers() -> None:
     assert compute_pmin(100.0, fee_rate=0.05, margin=0.10) == 117.65
     with pytest.raises(ValueError):
         compute_pmin(100.0, fee_rate=0.6, margin=0.4)
+
+
+def test_pricing_preview_excludes_fake_sale_and_needs_review(
+    client: TestClient,
+    db_session: Session,
+    make_user,
+    auth_headers,
+) -> None:
+    shopee, _, product, _ = _seed_catalog(db_session)
+    now = datetime.now(UTC)
+    # Add fake-sale and NEEDS_REVIEW rows that would distort median if included
+    db_session.add_all(
+        [
+            CompetitorPrice(
+                product_id=product.id,
+                sku_code=product.sku_code,
+                product_name=product.name,
+                competitor_name="Shop Fake Sale",
+                marketplace_code="SHOPEE",
+                source_type="API",
+                source_name="shopee",
+                listed_price=Decimal("400000.00"),
+                effective_price=Decimal("100000.00"),
+                match_status="AUTO_MATCHED",
+                fake_sale_warning=True,
+                observed_at=now - timedelta(hours=1),
+            ),
+            CompetitorPrice(
+                product_id=product.id,
+                sku_code=product.sku_code,
+                product_name=product.name,
+                competitor_name="Shop Needs Review",
+                marketplace_code="SHOPEE",
+                source_type="API",
+                source_name="shopee",
+                listed_price=Decimal("120000.00"),
+                effective_price=Decimal("120000.00"),
+                match_status="NEEDS_REVIEW",
+                fake_sale_warning=False,
+                observed_at=now - timedelta(hours=1),
+            ),
+        ]
+    )
+    db_session.commit()
+
+    analyst = make_user("analyst-guard-filter@erp.demo", role=Role.PRICING_ANALYST)
+    resp = client.post(
+        "/api/v1/pricing/preview",
+        json={"skuIds": [str(product.id)], "channelId": str(shopee.id)},
+        headers=auth_headers(analyst),
+    )
+    assert resp.status_code == 200
+    item = resp.json()["data"]["items"][0]
+    # Only the 2 clean AUTO_MATCHED observations (242k & 250k -> median 246k) are counted
+    assert item["competitorSampleCount"] == 2
+    assert Decimal(item["competitorMedian"]) == Decimal("246000.00")

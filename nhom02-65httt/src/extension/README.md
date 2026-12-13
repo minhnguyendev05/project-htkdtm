@@ -1,9 +1,12 @@
-# ERP Smart Pricing — Chrome Extension (Price Clipper v1.1)
+# ERP Smart Pricing — Chrome Extension (Price Clipper v1.4)
 
 Extension Chrome (Manifest V3) giúp người dùng **duyệt sản phẩm đúng danh mục trên Shopee, TikTok Shop và Lazada bằng chính trình duyệt & tài khoản thật của mình**, tự động đọc dữ liệu hiển thị/JSON tải sẵn trên trang và đồng bộ thẳng về FastAPI ERP (`/api/v1/crawler/ingest-cdp`).
 
-- **Thu thập thụ động 60/60 + đa phân loại (v1.1):** Đọc đồng thời JSON tìm kiếm/chi tiết trang vừa tải (`page_bridge.js`) và fallback DOM/JSON-LD để lấy đủ **60/60 sản phẩm trên trang tìm kiếm** kèm `sold`, `rating`, `shopName`, `brand`, khoảng giá và tự động tách **từng phân loại khác giá** khi bạn mở trang chi tiết sản phẩm (PDP).
-- **An toàn cho tài khoản thật:** Không gửi request ngầm ngoài thao tác của bạn, không tự động click chuyển trang liên tục, không can thiệp chống bot hoặc CAPTCHA.
+- **Thu thập thụ động 60/60 + đa phân loại + shopRating:** Đọc đồng thời JSON tìm kiếm/chi tiết trang vừa tải (`page_bridge.js`) và fallback DOM/JSON-LD giới hạn đúng vùng PDP để lấy đủ **60/60 sản phẩm trên trang tìm kiếm** kèm `sold`, `rating`, `shopRating`, `shopName`, `brand`, khoảng giá và tự động tách **từng phân loại khác giá** khi mở trang chi tiết sản phẩm (PDP), đồng bộ an toàn không xung đột Auto-Sync.
+- **Tự chạy thông minh & Loạt SKU (v1.4):**
+  - **"Tự chạy tab này"**: tự cuộn mượt trang kết quả -> lọc các SP ưu tiên (khớp SKU ERP / có nhiều phân loại / thiếu tên shop, bỏ qua SP đã ghé) để tự mở tab SP ở chế độ nền, bắt xong tự đóng tab -> sang trang kế tiếp (`1..5` trang) -> tự đẩy về ERP.
+  - **"Tự chạy loạt SKU"**: chạy lần lượt `3` / `5` / `10` / tất cả SKU chưa duyệt trên **cùng 1 tab tìm kiếm** (không mở tràn RAM), tự đánh dấu đã duyệt từng SKU và báo tiến độ trực tiếp ngay trên popup (vẫn chạy tiếp ở service worker dù bạn đóng popup).
+- **Bảo vệ an toàn tuyệt đối:** Hỗ trợ cấu hình độ trễ (`2.5s–7s`) và giới hạn tab nền (`1–3` tab). Nếu phát hiện trang chuyển sang yêu cầu đăng nhập hoặc xác minh (CAPTCHA), hệ thống **tự động dừng ngay** để bạn tự thao tác trực tiếp trên trình duyệt — không bao giờ vượt hay giải CAPTCHA tự động.
 
 ## Cài đặt / Cập nhật nhanh
 

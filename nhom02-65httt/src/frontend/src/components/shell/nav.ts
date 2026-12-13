@@ -67,12 +67,9 @@ export const NAV: NavGroup[] = [
     permission: 'pricing.read',
     children: [
       { label: 'Chạy định giá', to: '/pricing/run', permission: 'pricing.run' },
-      {
-        label: 'Đề xuất giá',
-        to: '/pricing/recommendations',
-        permission: 'pricing.read',
-      },
+      { label: 'Đề xuất giá', to: '/pricing/recommendations', permission: 'pricing.read' },
       { label: 'Lịch sử chạy', to: '/pricing/runs', permission: 'pricing.read' },
+      { label: 'Mô hình AI & What-If', to: '/pricing/ai-lab', permission: 'pricing.read' },
     ],
   },
   {
@@ -123,6 +120,7 @@ export const ROUTE_TITLES: Record<string, string> = {
   '/pricing/run': 'Chạy định giá',
   '/pricing/recommendations': 'Đề xuất giá',
   '/pricing/runs': 'Lịch sử chạy',
+  '/pricing/ai-lab': 'Mô hình AI & Mô phỏng What-If',
   '/pricing-rules': 'Pricing Rules',
   '/automation/runs': 'Lịch sử thực thi',
   '/bi/profitability': 'Lợi nhuận',

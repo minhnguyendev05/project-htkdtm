@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from statistics import median
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -109,26 +110,35 @@ def get_dashboard_summary(
         for row in channel_rows
     ]
 
+    effective_col = func.coalesce(CompetitorPrice.effective_price, CompetitorPrice.listed_price)
     obs_rows = db.execute(
-        select(Product.id, Product.current_price, CompetitorPrice.listed_price)
+        select(Product.id, Product.current_price, effective_col)
         .join(Product, CompetitorPrice.product_id == Product.id)
         .where(
             CompetitorPrice.is_outlier.is_(False),
-            CompetitorPrice.listed_price > 0,
+            CompetitorPrice.fake_sale_warning.is_(False),
+            CompetitorPrice.match_status.in_(("AUTO_MATCHED", "MANUALLY_MATCHED")),
+            effective_col > 0,
         )
-        .order_by(CompetitorPrice.observed_at.desc())
     ).all()
 
-    seen_products: set[UUID] = set()
+    grouped_prices: dict[UUID, tuple[Decimal, list[Decimal]]] = {}
+    for prod_id, current_price, eff_price in obs_rows:
+        bucket = grouped_prices.get(prod_id)
+        if bucket is None:
+            grouped_prices[prod_id] = (Decimal(current_price), [Decimal(eff_price)])
+        else:
+            bucket[1].append(Decimal(eff_price))
+
     lower = 0
     equal = 0
     higher = 0
     threshold = Decimal("0.02")
-    for prod_id, current_price, listed_price in obs_rows:
-        if prod_id in seen_products:
+    for current_price, market_prices in grouped_prices.values():
+        market_med = Decimal(str(median(market_prices)))
+        if market_med <= 0:
             continue
-        seen_products.add(prod_id)
-        gap = (Decimal(current_price) - Decimal(listed_price)) / Decimal(listed_price)
+        gap = (current_price - market_med) / market_med
         if gap < -threshold:
             lower += 1
         elif gap > threshold:

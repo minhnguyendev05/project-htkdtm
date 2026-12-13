@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -12,7 +12,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, Query, status
 from market_data.persistence import persist_competitor_prices
 from market_data.tasks import crawl_and_store_task
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permission
@@ -29,6 +29,7 @@ from app.schemas.competitor import (
     CompetitorMatchReviewCreate,
     CompetitorPriceHistoryRead,
     CompetitorPriceRead,
+    CompetitorStatsRead,
     CompetitorSummaryRead,
     CrawlerRunCreate,
     CrawlerRunRead,
@@ -48,70 +49,156 @@ _MARKETPLACE_HOME_URLS: dict[str, str] = {
 
 @router.get("/competitors", response_model=Envelope[list[CompetitorSummaryRead]])
 def list_competitors(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=200, alias="pageSize"),
+    q: str | None = Query(default=None, max_length=120),
+    marketplace_code: str | None = Query(
+        default=None, alias="marketplaceCode", max_length=32
+    ),
+    status_filter: Literal["TRACKING", "PAUSED"] | None = Query(
+        default=None, alias="status"
+    ),
     _: User = Depends(require_permission(Permission.COMPETITOR_READ)),
     db: Session = Depends(get_db),
 ) -> Envelope[list[CompetitorSummaryRead]]:
-    """Aggregate tracked competitor storefronts from observed competitor_prices."""
-    rows = db.execute(
-        select(
-            CompetitorPrice.competitor_name,
-            CompetitorPrice.marketplace_code,
-            CompetitorPrice.source_url,
-            CompetitorPrice.match_status,
-            CompetitorPrice.shop_rating,
-        ).order_by(
-            CompetitorPrice.competitor_name.asc(),
-            CompetitorPrice.marketplace_code.asc(),
+    """Aggregate tracked competitor storefronts via SQL GROUP BY with pagination."""
+    filters = []
+    if q and q.strip():
+        filters.append(CompetitorPrice.competitor_name.ilike(f"%{q.strip()}%"))
+    if marketplace_code and marketplace_code.strip():
+        filters.append(
+            CompetitorPrice.marketplace_code == marketplace_code.strip().upper()
         )
+
+    active_expr = func.max(case((CompetitorPrice.match_status != "REJECTED", 1), else_=0))
+    grouped_stmt = (
+        select(
+            CompetitorPrice.competitor_name.label("name"),
+            CompetitorPrice.marketplace_code.label("marketplace_code"),
+            func.count(CompetitorPrice.id).label("listing_count"),
+            func.avg(CompetitorPrice.shop_rating).label("avg_shop_rating"),
+            func.max(CompetitorPrice.source_url).label("sample_url"),
+            active_expr.label("is_tracking"),
+        )
+        .where(*filters)
+        .group_by(CompetitorPrice.competitor_name, CompetitorPrice.marketplace_code)
+    )
+    if status_filter == "TRACKING":
+        grouped_stmt = grouped_stmt.having(active_expr == 1)
+    elif status_filter == "PAUSED":
+        grouped_stmt = grouped_stmt.having(active_expr == 0)
+
+    subq = grouped_stmt.subquery()
+    total = int(db.scalar(select(func.count()).select_from(subq)) or 0)
+    rows = db.execute(
+        select(subq)
+        .order_by(subq.c.listing_count.desc(), subq.c.name.asc(), subq.c.marketplace_code.asc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
     ).all()
 
-    grouped: dict[tuple[str, str], dict[str, object]] = {}
-    for comp_name, marketplace_code, source_url, m_status, s_rating in rows:
-        key = (comp_name, marketplace_code)
-        entry = grouped.get(key)
-        if entry is None:
-            fallback_url = _MARKETPLACE_HOME_URLS.get(marketplace_code.upper(), "https://shopee.vn")
-            entry = {
-                "name": comp_name,
-                "marketplace_code": marketplace_code,
-                "store_url": source_url or fallback_url,
-                "active": False,
-                "count": 0,
-                "shop_ratings": [],
-            }
-            grouped[key] = entry
-        entry["count"] = int(entry["count"]) + 1
-        if s_rating is not None:
-            cast_list = entry["shop_ratings"]
-            assert isinstance(cast_list, list)
-            cast_list.append(Decimal(str(s_rating)))
-        if m_status != "REJECTED":
-            entry["active"] = True
-        if source_url and entry["store_url"] == _MARKETPLACE_HOME_URLS.get(
-            marketplace_code.upper(), "https://shopee.vn"
-        ):
-            entry["store_url"] = source_url
-
     data = []
-    for idx, item in enumerate(grouped.values(), start=1):
-        ratings = item["shop_ratings"]
+    offset_idx = (page - 1) * page_size
+    for idx, row in enumerate(rows, start=1):
+        mp = str(row.marketplace_code)
+        fallback_url = _MARKETPLACE_HOME_URLS.get(mp.upper(), "https://shopee.vn")
         avg_shop_rating = (
-            (sum(ratings) / Decimal(len(ratings))).quantize(Decimal("0.01"))
-            if isinstance(ratings, list) and ratings
+            Decimal(str(row.avg_shop_rating)).quantize(Decimal("0.01"))
+            if row.avg_shop_rating is not None
             else None
         )
         data.append(
             CompetitorSummaryRead(
-                id=f"comp-{idx}",
-                name=str(item["name"]),
-                marketplace_code=str(item["marketplace_code"]),
-                store_url=str(item["store_url"]),
-                status="TRACKING" if item["active"] else "PAUSED",
-                listing_count=int(item["count"]),
+                id=f"comp-{offset_idx + idx}",
+                name=str(row.name),
+                marketplace_code=mp,
+                store_url=str(row.sample_url or fallback_url),
+                status="TRACKING" if int(row.is_tracking or 0) == 1 else "PAUSED",
+                listing_count=int(row.listing_count),
                 shop_rating=avg_shop_rating,
             )
         )
-    return Envelope(data=data)
+    return Envelope(
+        data=data,
+        meta=PageMeta(
+            page=page,
+            page_size=page_size,
+            total=total,
+            total_pages=max(1, math.ceil(total / page_size)),
+        ),
+    )
+
+
+@router.get(
+    "/competitor-prices/stats",
+    response_model=Envelope[CompetitorStatsRead],
+)
+def get_competitor_price_stats(
+    _: User = Depends(require_permission(Permission.COMPETITOR_READ)),
+    db: Session = Depends(get_db),
+) -> Envelope[CompetitorStatsRead]:
+    """Return global counts across all canonical competitor observations."""
+    stale_cutoff = datetime.now(UTC) - timedelta(hours=24)
+    summary = db.execute(
+        select(
+            func.count(CompetitorPrice.id),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            CompetitorPrice.match_status.in_(
+                                ("AUTO_MATCHED", "MANUALLY_MATCHED")
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((CompetitorPrice.match_status == "NEEDS_REVIEW", 1), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((CompetitorPrice.match_status == "REJECTED", 1), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((CompetitorPrice.is_outlier.is_(True), 1), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((CompetitorPrice.fake_sale_warning.is_(True), 1), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((CompetitorPrice.observed_at < stale_cutoff, 1), else_=0)),
+                0,
+            ),
+            func.max(CompetitorPrice.observed_at),
+        )
+    ).one()
+
+    mp_rows = db.execute(
+        select(CompetitorPrice.marketplace_code, func.count(CompetitorPrice.id)).group_by(
+            CompetitorPrice.marketplace_code
+        )
+    ).all()
+
+    return Envelope(
+        data=CompetitorStatsRead(
+            total=int(summary[0] or 0),
+            matched_count=int(summary[1] or 0),
+            needs_review_count=int(summary[2] or 0),
+            rejected_count=int(summary[3] or 0),
+            outlier_count=int(summary[4] or 0),
+            fake_sale_count=int(summary[5] or 0),
+            stale_count=int(summary[6] or 0),
+            marketplace_counts={str(mp): int(cnt) for mp, cnt in mp_rows},
+            latest_observed_at=summary[7],
+        )
+    )
 
 
 @router.get(
@@ -130,6 +217,7 @@ def list_competitor_prices(
     match_status: Literal[
         "AUTO_MATCHED", "MANUALLY_MATCHED", "NEEDS_REVIEW", "REJECTED"
     ] | None = Query(default=None, alias="matchStatus"),
+    stale_only: bool = Query(default=False, alias="staleOnly"),
     _: User = Depends(require_permission(Permission.COMPETITOR_READ)),
     db: Session = Depends(get_db),
 ) -> Envelope[list[CompetitorPriceRead]]:
@@ -156,6 +244,8 @@ def list_competitor_prices(
         filters.append(CompetitorPrice.source_type == source_type.strip().upper())
     if match_status and match_status.strip():
         filters.append(CompetitorPrice.match_status == match_status.strip().upper())
+    if stale_only:
+        filters.append(CompetitorPrice.observed_at < datetime.now(UTC) - timedelta(hours=24))
 
     total = int(
         db.scalar(
