@@ -38,11 +38,11 @@ Quy ước tiền tố commit: Chỉ dùng đúng 3 loại `feat`, `fix`, `docs`
 
 | Thành viên | Vai trò | Phạm vi thư mục phụ trách chính |
 | :--- | :--- | :--- |
-| **Nguyễn Anh Minh** | Nhóm trưởng / Backend Core & Integration Lead | `docker-compose.yml`, `.env.example`, `infra/`, `src/backend/app/{core,db,api/deps,integrations,worker,scripts}`, API `users`/`audit-logs`/`channels`/`executions`/`dashboard`, khung nền `src/backend/app/crawler/` |
-| **Trần Đức Trung** | Database Seed, ERP Backend & OLAP Views Developer | Script seed 60–100 SKU + dữ liệu bán hàng trên schema 18 bảng sẵn có, `src/database/views_bi.sql` (Star Schema), các endpoint & schema CRUD ERP (`categories`, `suppliers`, `products`, `costs`, `inventory`, `channel-listings`) |
-| **Lê Minh Tú** | AI / ML & Smart Pricing Backend Engineer | `src/backend/app/ml/` (gom `src/backend/ml/demand_baseline.py` vào `app/ml/` khi tích hợp), Rule Engine & công thức $P_{\min}$, API `pricing-rules`/`pricing/preview`/`pricing/run`/`recommendations` (Approve/Reject) |
-| **Nghiêm Xuân Trường** | Data Crawler, Scheduler & BI (Superset) Engineer | Kế thừa & chuẩn hóa `src/backend/app/crawler/` thành 5 Adapter + Entity Resolution (`RapidFuzz`), API `competitors`/`competitor-prices`/`crawler`, lịch `celery_beat`, 3 Dashboard Apache Superset & đối chiếu BI/E2E |
-| **Nguyễn Thị Yên** | Frontend Lead | Toàn bộ `src/frontend/` (mọi phân hệ ERP, Đối thủ, Đề xuất giá, Phê duyệt, Quy tắc, Thực thi, BI, Quản trị) và lớp HTTP Client nối FastAPI thật |
+| **Nguyễn Anh Minh** | Nhóm trưởng / System Architect & Backend Integration Lead | `docker-compose.yml`, `.env.example`, `src/database/views_bi.sql`, `src/extension/` (`Price Clipper v1.5.2`), dữ liệu thật `src/backend/data/`, `src/backend/app/{core,db,api/deps,integrations,worker,scripts}`, API ERP CRUD & `users`/`audit-logs`/`channels`/`executions`/`dashboard` |
+| **Lê Minh Tú** | AI / ML & Smart Pricing Backend Engineer | `src/backend/app/ml/`, `src/backend/pricing_engine/`, Rule Engine & công thức $P_{\min}$, Digital Twin & Closed-Loop, API `pricing-rules`/`pricing/preview`/`pricing/run`/`recommendations` (Approve/Reject) |
+| **Nghiêm Xuân Trường** | Data Crawler, Market Intelligence & Scheduler Engineer | `src/backend/market_data/` (5-Adapter Crawler + Entity Resolution `RapidFuzz` + sale ảo/outlier), API `competitors`/`competitor-prices`/`crawler`, lịch `celery_beat`, migration `0003_market_data_bi_views`, `DASHBOARD_GUIDE.md` & `docs/kiem_thu_he_thong.md` |
+| **Trần Đức Trung** | ERP Data & Seed Developer | Rà soát schema bảng ERP, chuẩn hóa dữ liệu mẫu danh mục sản phẩm, script seed ERP & unit test (`seed_erp.py`, `test_seed_erp.py`), hỗ trợ dữ liệu & tài liệu nhóm |
+| **Nguyễn Thị Yên** | Frontend & BI Visualization Lead | Toàn bộ `src/frontend/` (mọi phân hệ ERP, Đối thủ, Đề xuất giá, AI Lab, Phê duyệt, Quy tắc, Thực thi, BI, Quản trị), `infra/superset/` (3 Dashboard Apache Superset tiếng Việt), nhúng Superset (`SupersetEmbed`) & biểu đồ điều hành, `src/frontend/src/lib/` & unit test Vitest |
 
 ## 4. Checklist review trước khi merge vào `nhom02-65httt`
 
