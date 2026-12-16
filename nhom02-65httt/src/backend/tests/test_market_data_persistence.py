@@ -9,6 +9,7 @@ import pytest
 from app.models.erp import Category, Product
 from app.models.market import CompetitorPrice, CompetitorPriceHistory
 from app.worker.celery_app import celery_app
+from market_data.adapters.tiki import TikiOpenApiAdapter
 from market_data.load_postgres import (
     DEFAULT_DATASET,
     _default_dataset_path,
@@ -262,3 +263,79 @@ def test_celery_beat_schedules_daily_bulk_crawl() -> None:
     assert schedule["task"] == "market_data.tasks.crawl_active_products_task"
     assert schedule["schedule"].hour == {2}
     assert schedule["schedule"].minute == {0}
+
+
+def test_tiki_adapter_extracts_quantity_sold_dict_and_full_url() -> None:
+    adapter = TikiOpenApiAdapter(min_delay=0, max_delay=0)
+
+    class _FakeResponse:
+        def json(self) -> dict[str, object]:
+            return {
+                "data": [
+                    {
+                        "id": 123456,
+                        "name": "Chuột không dây Logitech",
+                        "price": 350000,
+                        "list_price": 450000,
+                        "discount_rate": 22,
+                        "rating_average": 4.9,
+                        "review_count": 40,
+                        "quantity_sold": {"text": "Đã bán 128", "value": 128},
+                        "seller": {"name": "Tiki Trading"},
+                        "brand": {"name": "Logitech"},
+                        "url_path": "chuot-logitech-p123.html",
+                    }
+                ]
+            }
+
+    adapter.request = lambda url, params=None: _FakeResponse()  # type: ignore[method-assign]
+    df = adapter.fetch("Chuột Logitech", limit=5)
+
+    assert len(df) == 1
+    assert int(df.loc[0, "sold"]) == 128
+    assert df.loc[0, "url"] == "https://tiki.vn/chuot-logitech-p123.html"
+
+
+def test_persist_handles_dict_sold_payload_safely(db_session: Session) -> None:
+    _create_product(db_session)
+    df = pd.DataFrame(
+        [
+            {
+                "marketplace": "TIKI",
+                "category": "audio",
+                "product_id": "listing-dict-1",
+                "title": "Tai nghe Apple AirPods 4 chính hãng",
+                "brand": "Apple",
+                "seller": "Tiki Trading",
+                "price_vnd": 1_100_000,
+                "sold": {"text": "Đã bán 45", "value": 45},
+                "observed_at": datetime(2026, 11, 27, tzinfo=UTC),
+                "url": "https://tiki.vn/listing-dict-1",
+                "confidence": 0.85,
+            },
+            {
+                "marketplace": "TIKI",
+                "category": "audio",
+                "product_id": "listing-dict-2",
+                "title": "Tai nghe Apple AirPods 4 nhập khẩu",
+                "brand": "Apple",
+                "seller": "Shop Khac",
+                "price_vnd": 1_050_000,
+                "sold": {"text": "N/A"},
+                "observed_at": datetime(2026, 11, 27, tzinfo=UTC),
+                "url": "https://tiki.vn/listing-dict-2",
+                "confidence": 0.85,
+            },
+        ]
+    )
+
+    result = persist_competitor_prices(db_session, df, adapter_name="tiki")
+    db_session.commit()
+
+    assert result["rows_created"] == 2
+    by_item_id = {
+        row.external_item_id: row
+        for row in db_session.scalars(select(CompetitorPrice)).all()
+    }
+    assert by_item_id["listing-dict-1"].sold_count == 45
+    assert by_item_id["listing-dict-2"].sold_count is None
