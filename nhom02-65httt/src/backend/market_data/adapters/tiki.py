@@ -19,6 +19,18 @@ class TikiOpenApiAdapter(CompetitorSourceAdapter):
             if not isinstance(p, dict) or not p.get("id") or not p.get("price"):
                 continue
             price = float(p["price"])
+            quantity_sold = p.get("quantity_sold")
+            sold_value = (
+                quantity_sold.get("value")
+                if isinstance(quantity_sold, dict)
+                else quantity_sold
+            )
+            raw_url = str(p.get("url_path") or "").strip()
+            product_url = (
+                raw_url
+                if not raw_url or raw_url.startswith(("http://", "https://"))
+                else f"https://tiki.vn/{raw_url.lstrip('/')}"
+            )
             rows.append(
                 self.record(
                     marketplace="TIKI",
@@ -36,8 +48,8 @@ class TikiOpenApiAdapter(CompetitorSourceAdapter):
                     discount_percent=p.get("discount_rate"),
                     rating=p.get("rating_average"),
                     review_count=p.get("review_count"),
-                    sold=p.get("quantity_sold"),
-                    url=p.get("url_path", ""),
+                    sold=sold_value,
+                    url=product_url,
                     confidence=0.85,
                 )
             )

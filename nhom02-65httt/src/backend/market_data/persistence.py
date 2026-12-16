@@ -45,7 +45,15 @@ def _utc_datetime(value: Any) -> datetime:
 
 
 def _optional_int(value: Any) -> int | None:
-    if value is None or pd.isna(value):
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        value = value.get("value")
+        if value is None:
+            return None
+    if isinstance(value, (list, tuple, set, bool)):
+        return None
+    if pd.isna(value):
         return None
     numeric = pd.to_numeric(value, errors="coerce")
     if pd.isna(numeric):
