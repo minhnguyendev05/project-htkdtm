@@ -1,5 +1,8 @@
-"""Idempotent Apache Superset bootstrap: Postgres connection, datasets, and 3 BI dashboards."""
-
+"""
+- Tự động cấu hình Superset sau khi khởi động: kết nối tới PostgreSQL, đăng ký 10 dataset (3 vw_bi_* và 7 Star Schema views), 
+tạo biểu đồ và khởi tạo 3 dashboard.
+- Các chart hiện tại lấy dữ liệu từ 3 view vw_bi_*; 7 view dim_*/fact_* được đăng ký làm dataset nhưng chưa được dùng trực tiếp làm nguồn cho các chart này.
+"""
 from __future__ import annotations
 
 import json
