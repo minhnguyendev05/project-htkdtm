@@ -1,8 +1,11 @@
 """Add market-data review state and shared BI views.
-
 Revision ID: 0003_market_data_bi_views
 Revises: 0002_erp_smart_pricing_schema
-Create Date: 2026-11-27
+
+Tạo 3 views tổng hợp phục vụ phân tích BI: 
+- vw_bi_sales_profitability (doanh thu và lợi nhuận)
+- vw_bi_competitor_price_history (lịch sử giá đối thủ)
+- vw_bi_pricing_strategy_performance (hiệu quả chiến lược giá)
 """
 
 from __future__ import annotations
