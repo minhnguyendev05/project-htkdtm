@@ -1,3 +1,6 @@
+/* Component React dùng Embedded SDK để tải dashboard vào trang web. 
+Component cũng quản lý trạng thái đang tải, lỗi, đổi dashboard, làm mới và mở rộng khung hiển thị.*/ 
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { embedDashboard, type EmbeddedDashboard } from '@superset-ui/embedded-sdk';
 import { ExternalLink, Loader2, Maximize2, Minimize2, RefreshCw } from 'lucide-react';
