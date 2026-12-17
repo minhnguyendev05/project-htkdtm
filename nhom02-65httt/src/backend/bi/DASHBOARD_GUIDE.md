@@ -1,4 +1,5 @@
-# Apache Superset – dashboards thành viên 3
+# Apache Superset – dashboards thành viên 4
+# Tài liệu hướng dẫn nguồn dữ liệu, grain của từng dataset và cách xây dựng/đọc các dashboard. Tài liệu cũng lưu ý không join các fact khác grain theo cách làm nhân bản số liệu.
 
 ## Nguồn dữ liệu
 
