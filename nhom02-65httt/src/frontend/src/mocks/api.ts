@@ -2,6 +2,7 @@
  * Live API adapter layer replacing static demo mocks with real FastAPI /api/v1 calls.
  * Preserves the exact exported signatures consumed across frontend pages.
  */
+/*Phía frontend gọi API backend để lấy thông tin dashboard và guest token cần thiết trước khi nhúng Superset. */
 
 import { apiRequest, nullableNum, num } from '@/lib/http';
 import type {
