@@ -37,6 +37,8 @@ import {
   Select,
   StatusPill,
 } from '@/components/ui/primitives';
+/*Trang Tổng quan của frontend. Trang này đặt component SupersetEmbed để người dùng chuyển sang xem các dashboard BI ngay trong hệ thống ERP.*/
+
 import { ChartLegend, ChartSurface, ChartTable } from '@/components/ui/chart';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { SupersetEmbed } from '@/components/bi/SupersetEmbed';
