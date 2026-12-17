@@ -1,6 +1,8 @@
 -- Star Schema OLAP views (4 Dimensions + 3 Facts) for Apache Superset BI
 -- Khop voi muc 5.5 De cuong: ERP Smart Pricing da kenh tich hop AI & BI
 
+-- Chứa các câu SQL định nghĩa các dimension và fact views của Star Schema.
+
 DROP VIEW IF EXISTS fact_competitor_price;
 DROP VIEW IF EXISTS fact_price_history;
 DROP VIEW IF EXISTS fact_sales;
