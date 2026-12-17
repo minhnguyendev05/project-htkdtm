@@ -1,5 +1,7 @@
-"""Embedded Apache Superset BI metadata and guest token broker endpoints."""
-
+""" 
+Cung cấp API cho frontend lấy thông tin dashboard nhúng và guest token. 
+Backend liên hệ Superset để xác định dashboard và cấp token có phạm vi truy cập phù hợp.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
