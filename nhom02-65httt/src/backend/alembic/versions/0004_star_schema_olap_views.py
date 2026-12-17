@@ -1,10 +1,14 @@
 """Add Star Schema OLAP views (dim_*, fact_*) for Apache Superset BI.
-
 Revision ID: 0004_star_schema_olap_views
 Revises: 0003_market_data_bi_views
-Create Date: 2026-11-29
 """
 
+"""
+TẠO STAR SCHEMA OLAP VIEWS (dim_*, fact_*) DÀNH CHO APACHE SUPERSET BI.
+- Migration tạo 7 view theo mô hình Star Schema trong PostgreSQL: 4 dimension (dim_product, dim_channel, dim_date, dim_pricing_strategy) 
+và 3 fact (fact_sales, fact_price_history, fact_competitor_price).
+- Alembic chạy file này để tạo các view khi nâng cấp database
+"""
 from __future__ import annotations
 
 from collections.abc import Sequence
