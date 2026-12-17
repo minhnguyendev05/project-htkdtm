@@ -1,0 +1,19 @@
+﻿# Environment secrets
+.env
+.env.*
+!.env.example
+!.env.market-data.example
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+
+# Logs
+*.log
+
+# Local data
+*.sqlite
+*.db
