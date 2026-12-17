@@ -1,4 +1,4 @@
-"""Apache Superset configuration reading secrets and metadata DB URI from environment."""
+""" Chứa cấu hình vận hành Superset, bao gồm các thiết lập cần thiết để frontend có thể nhúng dashboard và truy cập an toàn theo cấu hình của ứng dụng."""
 
 import os
 
