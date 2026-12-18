@@ -96,7 +96,7 @@ function NotificationMenu() {
       {open ? (
         <div
           role="menu"
-          className="absolute right-0 mt-2 w-64 rounded-[var(--radius-card)] border border-border bg-surface p-1 shadow-xl"
+          className="absolute right-0 z-50 mt-2 w-64 rounded-[var(--radius-card)] border border-border bg-surface p-1 shadow-xl"
         >
           <p className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-muted">
             Cần chú ý
@@ -165,7 +165,7 @@ function UserMenu() {
       {open ? (
         <div
           role="menu"
-          className="absolute right-0 mt-2 w-56 rounded-[var(--radius-card)] border border-border bg-surface p-1 shadow-xl"
+          className="absolute right-0 z-50 mt-2 w-56 rounded-[var(--radius-card)] border border-border bg-surface p-1 shadow-xl"
         >
           <div className="border-b border-border px-3 py-2">
             <p className="text-xs font-medium text-ink">{user.fullName}</p>
@@ -195,7 +195,7 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
   }, [pathname]);
 
   return (
-    <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4 lg:px-6">
+    <header className="relative z-20 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4 lg:px-6">
       <div className="flex min-w-0 items-center gap-3">
         <Button
           variant="ghost"
