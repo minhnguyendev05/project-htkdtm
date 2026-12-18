@@ -28,10 +28,11 @@ nhom02-65httt/
 ├── danhsachnhom.md       # Tệp tin thông tin nhóm
 ├── README.md             # Hướng dẫn cài đặt và chạy mã nguồn của nhóm
 ├── docs/                 # Tài liệu phân tích, thiết kế, báo cáo đồ án
-│   ├── BaoCao_ERP_Smart_Pricing.docx  # Báo cáo đồ án chính thức
-│   ├── decuong_doan.docx              # Đề cương bài tập lớn
-│   ├── kiem_thu_he_thong.md           # Kế hoạch & kịch bản kiểm thử hệ thống
-│   └── KICH_BAN_DEMO_BAO_VE.md        # Kịch bản trình diễn bảo vệ đồ án
+│   ├── BaoCao_ERP_Smart_Pricing.docx     # Báo cáo đồ án chính thức
+│   ├── Slide_BaoVe_ERP_Smart_Pricing.pdf # Slide thuyết trình bảo vệ đồ án
+│   ├── decuong_doan.docx                 # Đề cương bài tập lớn
+│   ├── kiem_thu_he_thong.md              # Kế hoạch & kịch bản kiểm thử hệ thống
+│   └── KICH_BAN_DEMO_BAO_VE.md           # Kịch bản trình diễn bảo vệ đồ án
 └── src/                  # Mã nguồn của dự án
     ├── backend/
     ├── frontend/
